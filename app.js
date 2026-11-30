@@ -86,12 +86,13 @@ function renderTrip(t) {
     body = `<div class="card"><form id="tf" class="row"><input name="t" placeholder="준비물 추가 (예: 여권)" required><button class="btn" style="flex:none">추가</button></form>
       ${t.todos.map(x => `<div class="chk ${x.done ? 'done' : ''}"><input type="checkbox" data-todo="${x.id}" ${x.done ? 'checked' : ''}><span>${esc(x.text)}</span><button class="x" data-rm="${x.id}">×</button></div>`).join('')}</div>`;
   }
-  v.innerHTML = `${t.owner && t.pending ? `<div class="card"><b>🔔 참여 요청 ${t.pending}건</b><p><button class="btn" id="reqs">확인하고 수락하기</button></p></div>` : ''}<div class="card"><div class="mut">📍 ${esc(t.dest || '목적지 미정')} · ${fmt(t.start)} ~ ${fmt(t.end)}<br>👥 ${esc(t.members || '혼자')}</div></div>
+  v.innerHTML = `${t.owner && t.pending ? `<div class="card"><b>🔔 참여 요청 ${t.pending}건</b><p><button class="btn" id="reqs">확인하고 수락하기</button></p></div>` : ''}<div class="card"><div class="mut">📍 ${esc(t.dest || '목적지 미정')} · ${fmt(t.start)} ~ ${fmt(t.end)}<br>👥 ${esc(t.members || '혼자')}</div><p style="margin:10px 0 0"><button class="btn ghost" id="inv">👥 ${t.cloud ? '멤버·초대코드' : '친구 초대하기'}</button></p></div>
     <div class="tabs">${tab('plan', '📅 일정')}${tab('exp', '💸 정산')}${tab('todo', '🎒 준비물')}</div>${body}`;
   v.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { state.tab = b.dataset.tab; render(); });
   v.querySelectorAll('[data-day]').forEach(b => b.onclick = () => { state.day = b.dataset.day; render(); });
   v.querySelectorAll('[data-item]').forEach(b => b.onclick = () => editItem(t, t.items.find(i => i.id === b.dataset.item)));
   $('#reqs')?.addEventListener('click', () => membersSheet(t));
+  $('#inv')?.addEventListener('click', () => t.cloud ? membersSheet(t) : shareTrip(t));
   $('#add')?.addEventListener('click', () => state.tab === 'exp' ? editExpense(t) : editItem(t));
   v.querySelectorAll('[data-map]').forEach(a => a.onclick = e => { e.preventDefault(); e.stopPropagation(); showMap(a.dataset.map); });
   $('#route')?.addEventListener('click', () => {
