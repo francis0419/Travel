@@ -103,3 +103,8 @@ end $$;
 
 revoke all on function public.tv_join_trip, public.tv_kick_member, public.tv_regen_code from public, anon;
 grant execute on function public.tv_join_trip, public.tv_kick_member, public.tv_regen_code to authenticated;
+
+-- 테이블 접근 권한 (새 Supabase 프로젝트는 자동으로 부여하지 않음). 행 단위 접근은 위 RLS 정책이 제한합니다.
+grant usage on schema public to authenticated;
+grant select, insert, delete on public.tv_trips to authenticated;
+grant select, delete on public.tv_members to authenticated;
