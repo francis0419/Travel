@@ -94,6 +94,7 @@ function renderTrip(t) {
   v.querySelectorAll('[data-day]').forEach(b => b.onclick = () => { state.day = b.dataset.day; render(); });
   v.querySelectorAll('[data-item]').forEach(b => b.onclick = () => editItem(t, t.items.find(i => i.id === b.dataset.item)));
   $('#reqs')?.addEventListener('click', () => membersSheet(t));
+  $('#bulk')?.addEventListener('click', () => bulkExpenses(t));
   $('#inv')?.addEventListener('click', () => t.cloud ? membersSheet(t) : shareTrip(t));
   $('#add')?.addEventListener('click', () => state.tab === 'exp' ? editExpense(t) : editItem(t));
   v.querySelectorAll('[data-map]').forEach(a => a.onclick = e => { e.preventDefault(); e.stopPropagation(); showMap(a.dataset.map); });
@@ -285,7 +286,7 @@ function expenseView(t) {
   return `<div class="card"><b>총 지출 ${won(total)}</b><div class="mut">1인 평균 ${won(total / ms.length)}</div></div>
     <div class="card"><b>정산 결과</b>${out.length ? out.map(o => `<div class="item"><div class="body"><b>${esc(o.from)} → ${esc(o.to)}</b></div><div class="time">${won(o.amt)}</div></div>`).join('') : '<div class="mut">정산할 금액이 없어요</div>'}
     <div class="mut" style="margin-top:8px">${Object.entries(bal).map(([m, v]) => `${esc(m)} ${v >= 0 ? '+' : ''}${Math.round(v).toLocaleString('ko-KR')}`).join(' · ')}</div></div>
-    <div class="card"><b>지출 내역</b>${ex.length ? ex.map(e => `<div class="item" data-exp="${e.id}"><div class="body"><b>${esc(e.title)}</b><div class="mut">${esc(e.payer)} 결제 · ${e.split.map(esc).join(', ')} 부담</div></div><div class="time">${won(e.amount)}</div></div>`).join('') : '<div class="empty">+ 버튼으로 지출을 추가하세요</div>'}</div>
+    <div class="card"><b>지출 내역</b> <button type="button" class="btn ghost" id="bulk" style="float:right;padding:4px 10px;font-size:13px">📋 여러 건 붙여넣기</button>${ex.length ? ex.map(e => `<div class="item" data-exp="${e.id}"><div class="body"><b>${esc(e.title)}</b><div class="mut">${esc(e.payer)} 결제 · ${e.split.map(esc).join(', ')} 부담</div></div><div class="time">${won(e.amount)}</div></div>`).join('') : '<div class="empty">+ 버튼으로 지출을 추가하세요</div>'}</div>
     <button class="btn fab" id="add">+</button>`;
 }
 function editExpense(t, e) {
@@ -304,6 +305,28 @@ function editExpense(t, e) {
     save(); render();
   });
   $('#del')?.addEventListener('click', () => { t.expenses = t.expenses.filter(x => x !== e); save(); closeSheet(); render(); });
+}
+
+function bulkExpenses(t) {
+  sheet(`<h2>📋 지출 여러 건 붙여넣기</h2>
+    <p class="mut">한 줄에 한 건씩 <b>항목 | 금액 | 결제한 사람 | 나눌 사람</b> 순서로 적으세요. 나눌 사람을 생략하면 전원이 나눕니다. 여러 명은 / 로 구분합니다. 엑셀에서 복사한 표(탭 구분)도 됩니다. 목록에 없는 이름은 멤버로 자동 추가돼요.</p>
+    <textarea name="txt" rows="8" required placeholder="호텔 | 1040136 | 민수"></textarea>${actions().replace('저장', '추가')}`, d => {
+    const norm = x => x.replace(/\s+/g, '');
+    const ms = members(t), added = [];
+    const resolve = n => { const f = [...ms, ...added].find(m => norm(m) === norm(n)); if (f) return f; added.push(n.trim()); return n.trim(); };
+    const rows = [];
+    for (const line of d.txt.split('\n').map(l => l.trim()).filter(Boolean)) {
+      const c = line.split(/\t|\|/).map(x => x.trim());
+      const amount = Number((c[1] || '').replace(/[^\d]/g, ''));
+      if (!c[0] || !amount || !c[2]) { toast('형식을 확인하세요: ' + line.slice(0, 20)); return false; }
+      rows.push({title: c[0], amount, payer: resolve(c[2]), split: c[3] ? c[3].split('/').map(x => x.trim()).filter(Boolean).map(resolve) : null});
+    }
+    const all = [...ms, ...added];
+    t.expenses = t.expenses || [];
+    rows.forEach(r => t.expenses.push({id: uid(), title: r.title, amount: r.amount, payer: r.payer, split: r.split || all}));
+    if (added.length) t.members = all.join(', ');
+    save(); render(); toast(rows.length + '건을 추가했어요' + (added.length ? ' · 멤버 추가: ' + added.join(', ') : ''));
+  });
 }
 
 function showMap(place) {
