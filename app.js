@@ -65,19 +65,31 @@ function renderTrip(t) {
     const items = t.items.filter(i => i.date === state.day).sort((a, b) => (a.time || '99').localeCompare(b.time || '99'));
     body = `<div class="tabs">${ds.map((d, i) => `<button class="${d === state.day ? 'on' : ''}" data-day="${d}">${i + 1}일차 · ${fmt(d)}</button>`).join('')}</div>
       <div class="card">${items.length ? items.map(i => `<div class="item" data-item="${i.id}"><div class="time">${esc(i.time) || '--:--'}</div>
-      <div class="body"><b>${esc(i.title)}</b>${i.place ? `<a target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(i.place)}">📍 ${esc(i.place)}</a>` : ''}
+      <div class="body"><b>${esc(i.title)}</b>${i.place ? `<a href="#" data-map="${esc(i.place)}">🗺️ ${esc(i.place)}</a>` : ''}${i.remind ? '<span class="who">🔔 알림</span>' : ''}
       ${i.note ? `<div class="mut">${esc(i.note)}</div>` : ''}${i.who ? `<span class="who">👤 ${esc(i.who)}</span>` : ''}</div></div>`).join('')
-      : '<div class="empty">이 날의 일정이 없어요</div>'}</div><button class="btn fab" id="add">+</button>`;
+      : '<div class="empty">이 날의 일정이 없어요</div>'}</div>${items.filter(i => i.place).length ? '<p><button class="btn ghost" id="route">🧭 이 날 동선 지도로 보기</button></p>' : ''}<button class="btn fab" id="add">+</button>`;
+  } else if (state.tab === 'exp') {
+    body = expenseView(t);
   } else {
     body = `<div class="card"><form id="tf" class="row"><input name="t" placeholder="준비물 추가 (예: 여권)" required><button class="btn" style="flex:none">추가</button></form>
       ${t.todos.map(x => `<div class="chk ${x.done ? 'done' : ''}"><input type="checkbox" data-todo="${x.id}" ${x.done ? 'checked' : ''}><span>${esc(x.text)}</span><button class="x" data-rm="${x.id}">×</button></div>`).join('')}</div>`;
   }
   v.innerHTML = `<div class="card"><div class="mut">📍 ${esc(t.dest || '목적지 미정')} · ${fmt(t.start)} ~ ${fmt(t.end)}<br>👥 ${esc(t.members || '혼자')}</div></div>
-    <div class="tabs">${tab('plan', '📅 일정')}${tab('todo', '🎒 준비물')}</div>${body}`;
+    <div class="tabs">${tab('plan', '📅 일정')}${tab('exp', '💸 정산')}${tab('todo', '🎒 준비물')}</div>${body}`;
   v.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { state.tab = b.dataset.tab; render(); });
   v.querySelectorAll('[data-day]').forEach(b => b.onclick = () => { state.day = b.dataset.day; render(); });
   v.querySelectorAll('[data-item]').forEach(b => b.onclick = () => editItem(t, t.items.find(i => i.id === b.dataset.item)));
-  $('#add')?.addEventListener('click', () => editItem(t));
+  $('#add')?.addEventListener('click', () => state.tab === 'exp' ? editExpense(t) : editItem(t));
+  v.querySelectorAll('[data-map]').forEach(a => a.onclick = e => { e.preventDefault(); e.stopPropagation(); showMap(a.dataset.map); });
+  $('#route')?.addEventListener('click', () => {
+    const ps = t.items.filter(i => i.date === state.day && i.place).sort((a, b) => (a.time || '99').localeCompare(b.time || '99')).map(i => i.place);
+    const q = encodeURIComponent;
+    const url = ps.length === 1 ? 'https://www.google.com/maps/search/?api=1&query=' + q(ps[0])
+      : 'https://www.google.com/maps/dir/?api=1&origin=' + q(ps[0]) + '&destination=' + q(ps[ps.length - 1]) + (ps.length > 2 ? '&waypoints=' + ps.slice(1, -1).map(q).join('%7C') : '');
+    open(url, '_blank', 'noopener');
+  });
+  v.querySelectorAll('[data-exp]').forEach(b => b.onclick = () => editExpense(t, t.expenses.find(x => x.id === b.dataset.exp)));
+  $('#perm')?.addEventListener('click', async () => { await askNotify(); render(); });
   $('#tf')?.addEventListener('submit', e => { e.preventDefault(); t.todos.push({id: uid(), text: new FormData(e.target).get('t'), done: false}); save(); render(); });
   v.querySelectorAll('[data-todo]').forEach(c => c.onchange = () => { const x = t.todos.find(y => y.id === c.dataset.todo); x.done = c.checked; save(); render(); });
   v.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { t.todos = t.todos.filter(y => y.id !== b.dataset.rm); save(); render(); });
@@ -90,9 +102,12 @@ function editItem(t, i) {
     <label>할 일</label><input name="title" required value="${esc(i?.title)}" placeholder="예: 성산일출봉 등반">
     <label>장소 (지도 링크 자동 생성)</label><input name="place" value="${esc(i?.place)}">
     <label>담당/참여자</label><input name="who" value="${esc(i?.who)}" placeholder="예: 민수">
+    <label>알림</label><select name="remind">${[['', '없음'], ['0', '정각'], ['10', '10분 전'], ['30', '30분 전'], ['60', '1시간 전'], ['1440', '하루 전']].map(([v, l]) => `<option value="${v}" ${String(i?.remind ?? '') === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
     <label>메모</label><textarea name="note" rows="2">${esc(i?.note)}</textarea>
     ${actions(i ? '<button type="button" class="btn danger" id="del">삭제</button>' : '')}`, d => {
+    if (d.remind !== '' && !d.time) { toast('알림을 쓰려면 시간을 입력하세요'); return false; }
     if (i) Object.assign(i, d); else t.items.push({id: uid(), ...d});
+    if (d.remind !== '') askNotify();
     state.day = d.date; save(); render();
   });
   $('#del')?.addEventListener('click', () => { t.items = t.items.filter(x => x !== i); save(); closeSheet(); render(); });
@@ -131,6 +146,80 @@ function importShared() {
     });
   } catch { toast('공유 링크가 올바르지 않아요'); }
 }
+
+
+const members = t => (t.members || '').split(',').map(x => x.trim()).filter(Boolean);
+const won = n => Math.round(n).toLocaleString('ko-KR') + '원';
+function settle(t) {
+  const bal = {}; members(t).forEach(m => bal[m] = 0);
+  (t.expenses || []).forEach(e => { const n = e.split.length || 1; bal[e.payer] = (bal[e.payer] || 0) + e.amount; e.split.forEach(m => bal[m] = (bal[m] || 0) - e.amount / n); });
+  const cr = [], de = [];
+  Object.entries(bal).forEach(([m, v]) => { v = Math.round(v); if (v > 0) cr.push([m, v]); else if (v < 0) de.push([m, -v]); });
+  cr.sort((a, b) => b[1] - a[1]); de.sort((a, b) => b[1] - a[1]);
+  const out = []; let i = 0, j = 0;
+  while (i < cr.length && j < de.length) { const a = Math.min(cr[i][1], de[j][1]); out.push({from: de[j][0], to: cr[i][0], amt: a}); cr[i][1] -= a; de[j][1] -= a; if (!cr[i][1]) i++; if (!de[j][1]) j++; }
+  return {bal, out};
+}
+function expenseView(t) {
+  const ms = members(t), ex = t.expenses || [];
+  if (!ms.length) return '<div class="card empty">정산하려면 먼저 여행 정보 수정(⋯ 메뉴)에서<br>함께하는 사람을 입력하세요.</div>';
+  const total = ex.reduce((s, e) => s + e.amount, 0), {bal, out} = settle(t);
+  return `<div class="card"><b>총 지출 ${won(total)}</b><div class="mut">1인 평균 ${won(total / ms.length)}</div></div>
+    <div class="card"><b>정산 결과</b>${out.length ? out.map(o => `<div class="item"><div class="body"><b>${esc(o.from)} → ${esc(o.to)}</b></div><div class="time">${won(o.amt)}</div></div>`).join('') : '<div class="mut">정산할 금액이 없어요</div>'}
+    <div class="mut" style="margin-top:8px">${Object.entries(bal).map(([m, v]) => `${esc(m)} ${v >= 0 ? '+' : ''}${Math.round(v).toLocaleString('ko-KR')}`).join(' · ')}</div></div>
+    <div class="card"><b>지출 내역</b>${ex.length ? ex.map(e => `<div class="item" data-exp="${e.id}"><div class="body"><b>${esc(e.title)}</b><div class="mut">${esc(e.payer)} 결제 · ${e.split.map(esc).join(', ')} 부담</div></div><div class="time">${won(e.amount)}</div></div>`).join('') : '<div class="empty">+ 버튼으로 지출을 추가하세요</div>'}</div>
+    <button class="btn fab" id="add">+</button>`;
+}
+function editExpense(t, e) {
+  const ms = members(t); if (!ms.length) return;
+  sheet(`<h2>${e ? '지출 수정' : '지출 추가'}</h2>
+    <label>항목</label><input name="title" required value="${esc(e?.title)}" placeholder="예: 점심 식사">
+    <label>금액 (원)</label><input name="amount" type="number" min="1" inputmode="numeric" required value="${e?.amount || ''}">
+    <label>결제한 사람</label><select name="payer">${ms.map(m => `<option ${e?.payer === m ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select>
+    <label>함께 나눌 사람</label>${ms.map(m => `<div class="chk"><input type="checkbox" name="sp" value="${esc(m)}" ${!e || e.split.includes(m) ? 'checked' : ''}><span>${esc(m)}</span></div>`).join('')}
+    ${actions(e ? '<button type="button" class="btn danger" id="del">삭제</button>' : '')}`, d => {
+    const split = [...document.querySelectorAll('#sheet input[name=sp]:checked')].map(x => x.value);
+    if (!split.length) { toast('나눌 사람을 선택하세요'); return false; }
+    const n = {title: d.title, amount: Number(d.amount), payer: d.payer, split};
+    t.expenses = t.expenses || [];
+    if (e) Object.assign(e, n); else t.expenses.push({id: uid(), ...n});
+    save(); render();
+  });
+  $('#del')?.addEventListener('click', () => { t.expenses = t.expenses.filter(x => x !== e); save(); closeSheet(); render(); });
+}
+
+function showMap(place) {
+  const q = encodeURIComponent(place);
+  sheet(`<h2>🗺️ ${esc(place)}</h2>
+    <iframe title="지도" style="width:100%;height:60vh;border:0;border-radius:10px" loading="lazy" src="https://maps.google.com/maps?q=${q}&z=15&output=embed"></iframe>
+    <div class="actions"><a class="btn ghost" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${q}" style="text-decoration:none">지도 앱에서 열기</a><button type="button" class="btn ghost" data-cancel>닫기</button></div>`, () => {});
+}
+
+// 일정 알림: 앱이 열려 있는 동안 30초마다 확인 (서버 푸시 아님)
+async function askNotify() {
+  if (!('Notification' in window)) { toast('이 브라우저는 알림을 지원하지 않아요'); return false; }
+  if (Notification.permission === 'default') await Notification.requestPermission();
+  if (Notification.permission !== 'granted') toast('알림이 차단되어 있어요. 브라우저 설정에서 허용해주세요');
+  return Notification.permission === 'granted';
+}
+const fired = new Set(JSON.parse(localStorage.getItem('travel-fired') || '[]'));
+async function checkReminders() {
+  const now = Date.now();
+  for (const t of db.trips) for (const i of t.items || []) {
+    if (i.remind === '' || i.remind == null || !i.time || fired.has(i.id)) continue;
+    const at = new Date(i.date + 'T' + i.time).getTime();
+    if (now >= at - Number(i.remind) * 60000 && now <= at + 30 * 60000) {
+      fired.add(i.id); localStorage.setItem('travel-fired', JSON.stringify([...fired].slice(-300)));
+      const msg = (Number(i.remind) ? i.remind + '분 전' : '지금') + ' · ' + i.title + (i.place ? ' (' + i.place + ')' : '');
+      toast('🔔 ' + msg);
+      if ('Notification' in window && Notification.permission === 'granted') {
+        const reg = await navigator.serviceWorker?.ready;
+        reg ? reg.showNotification(t.name, {body: msg, icon: 'icons/icon-192.png'}) : new Notification(t.name, {body: msg});
+      }
+    }
+  }
+}
+setInterval(checkReminders, 30000); setTimeout(checkReminders, 1500);
 
 $('#back').onclick = () => { state.trip = null; render(); };
 $('#menu').onclick = menu;
