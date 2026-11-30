@@ -7,7 +7,8 @@ const $ = s => document.querySelector(s);
 const uid = () => Math.random().toString(36).slice(2, 10);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt = d => new Date(d + 'T00:00:00').toLocaleDateString('ko-KR', {month:'long', day:'numeric', weekday:'short'});
-const days = t => { const out = [], e = new Date(t.end + 'T00:00:00'); for (let d = new Date(t.start + 'T00:00:00'); d <= e && out.length < 60; d.setDate(d.getDate() + 1)) out.push(d.toISOString().slice(0, 10)); return out; };
+const days = t => { const out = [], e = new Date(t.end + "T00:00:00Z"); for (let d = new Date(t.start + "T00:00:00Z"); d <= e && out.length < 60; d.setUTCDate(d.getUTCDate() + 1)) out.push(d.toISOString().slice(0, 10)); return out; };
+const localToday = () => { const n = new Date(); return n.getFullYear() + "-" + String(n.getMonth() + 1).padStart(2, "0") + "-" + String(n.getDate()).padStart(2, "0"); };
 const toast = m => { const t = $('#toast'); t.textContent = m; t.hidden = false; setTimeout(() => t.hidden = true, 2200); };
 let state = {trip: null, tab: 'plan', day: null};
 
@@ -43,7 +44,7 @@ function renderList() {
 }
 
 function editTrip(t) {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localToday();
   sheet(`<h2>${t ? '여행 수정' : '새 여행'}</h2>
     <label>여행 이름</label><input name="name" required value="${esc(t?.name)}" placeholder="예: 제주 가족여행">
     <label>목적지</label><input name="dest" value="${esc(t?.dest)}" placeholder="예: 제주도">
