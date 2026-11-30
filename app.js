@@ -141,6 +141,7 @@ function menu() {
     <p><button type="button" class="btn ghost" id="exp">⬇️ 전체 백업(JSON)</button></p>
     <p><button type="button" class="btn ghost" id="imp">⬆️ 백업 불러오기</button></p>
     <p><button type="button" class="btn ghost" id="set">⚙️ 설정</button></p>
+    <p><a class="btn ghost" href="guide.html" target="_blank" rel="noopener" style="text-decoration:none">📖 사용 설명서</a></p>
     <div class="actions"><button type="button" class="btn ghost" data-cancel>닫기</button></div>`, () => {});
   $('#invite')?.addEventListener('click', () => t.cloud ? membersSheet(t) : shareTrip(t));
   $('#join2')?.addEventListener('click', () => joinSheet());

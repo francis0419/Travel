@@ -1,5 +1,5 @@
-const CACHE = 'travel-v5';
-const ASSETS = ['./', 'index.html', 'style.css', 'app.js', 'cloud.js', 'config.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png'];
+const CACHE = 'travel-v6';
+const ASSETS = ['./', 'index.html', 'style.css', 'app.js', 'cloud.js', 'guide.html', 'config.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png'];
 self.addEventListener('install', e => {
   // HTTP 캐시를 건너뛰고 항상 최신 파일을 받는다
   e.waitUntil(caches.open(CACHE).then(c => Promise.all(ASSETS.map(a => fetch(new Request(a, {cache: 'reload'})).then(r => c.put(a, r))))));
