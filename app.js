@@ -33,14 +33,18 @@ function render() {
 function renderList() {
   const v = $('#view');
   const trips = [...db.trips].sort((a, b) => a.start.localeCompare(b.start));
-  v.innerHTML = '<p><button class="btn ghost" id="join">🔑 초대코드로 참여</button></p>' + (trips.length ? trips.map(t => `<div class="card trip" data-id="${t.id}"><h3>${esc(t.name)}${t.cloud ? ' <span class="who">👥 공유중</span>' : ''}</h3>
+  const pend = typeof pendingList === 'function' ? pendingList() : [];
+  v.innerHTML = (trips.length ? '' : '<p><button class="btn ghost" id="join">🔑 초대코드로 참여</button></p>')
+    + pend.map(p => `<div class="card"><b>⏳ 승인 대기 중</b><div class="mut">초대코드 ${esc(p.code)} · 방장이 수락하면 여행이 나타나요</div><p><button class="btn ghost" data-cancelreq="${esc(p.id)}">요청 취소</button></p></div>`).join('')
+    + (trips.length ? trips.map(t => `<div class="card trip" data-id="${t.id}"><h3>${esc(t.name)}${t.cloud ? ' <span class="who">👥 공유중</span>' : ''}${t.pending ? ` <span class="who">🔔 참여 요청 ${t.pending}</span>` : ''}</h3>
     <div class="mut">📍 ${esc(t.dest || '목적지 미정')} · ${fmt(t.start)} ~ ${fmt(t.end)}</div>
     <div class="mut">👥 ${esc(t.members || '혼자')}</div></div>`).join('')
     : '<div class="empty">아직 여행이 없어요.<br>+ 버튼으로 첫 여행을 만들어보세요!</div>')
     + '<button class="btn fab" id="add" aria-label="새 여행">+</button>';
   v.querySelectorAll('.trip').forEach(el => el.onclick = () => { state = {trip: el.dataset.id, tab: 'plan', day: null}; render(); });
   $('#add').onclick = () => editTrip();
-  $('#join').onclick = () => joinSheet();
+  $('#join')?.addEventListener('click', () => joinSheet());
+  v.querySelectorAll('[data-cancelreq]').forEach(b => b.onclick = async () => { try { await api(`/rest/v1/tv_requests?trip_id=eq.${b.dataset.cancelreq}&user_id=eq.${myId()}`, {method: 'DELETE'}); } catch {} setPending(pendingList().filter(x => x.id !== b.dataset.cancelreq)); render(); });
 }
 
 function editTrip(t) {
@@ -82,11 +86,12 @@ function renderTrip(t) {
     body = `<div class="card"><form id="tf" class="row"><input name="t" placeholder="준비물 추가 (예: 여권)" required><button class="btn" style="flex:none">추가</button></form>
       ${t.todos.map(x => `<div class="chk ${x.done ? 'done' : ''}"><input type="checkbox" data-todo="${x.id}" ${x.done ? 'checked' : ''}><span>${esc(x.text)}</span><button class="x" data-rm="${x.id}">×</button></div>`).join('')}</div>`;
   }
-  v.innerHTML = `<div class="card"><div class="mut">📍 ${esc(t.dest || '목적지 미정')} · ${fmt(t.start)} ~ ${fmt(t.end)}<br>👥 ${esc(t.members || '혼자')}</div></div>
+  v.innerHTML = `${t.owner && t.pending ? `<div class="card"><b>🔔 참여 요청 ${t.pending}건</b><p><button class="btn" id="reqs">확인하고 수락하기</button></p></div>` : ''}<div class="card"><div class="mut">📍 ${esc(t.dest || '목적지 미정')} · ${fmt(t.start)} ~ ${fmt(t.end)}<br>👥 ${esc(t.members || '혼자')}</div></div>
     <div class="tabs">${tab('plan', '📅 일정')}${tab('exp', '💸 정산')}${tab('todo', '🎒 준비물')}</div>${body}`;
   v.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { state.tab = b.dataset.tab; render(); });
   v.querySelectorAll('[data-day]').forEach(b => b.onclick = () => { state.day = b.dataset.day; render(); });
   v.querySelectorAll('[data-item]').forEach(b => b.onclick = () => editItem(t, t.items.find(i => i.id === b.dataset.item)));
+  $('#reqs')?.addEventListener('click', () => membersSheet(t));
   $('#add')?.addEventListener('click', () => state.tab === 'exp' ? editExpense(t) : editItem(t));
   v.querySelectorAll('[data-map]').forEach(a => a.onclick = e => { e.preventDefault(); e.stopPropagation(); showMap(a.dataset.map); });
   $('#route')?.addEventListener('click', () => {
@@ -188,12 +193,23 @@ async function membersSheet(t) {
     <div class="card" style="text-align:center"><div class="mut">초대코드</div><div class="code" id="code">${esc(t.code)}</div>
     <button type="button" class="btn ghost" id="cc">코드 복사</button> <button type="button" class="btn ghost" id="cl">초대 링크 복사</button>
     ${t.owner ? '<div style="margin-top:8px"><button type="button" class="btn ghost" id="rc">🔄 코드 재발급</button></div>' : ''}</div>
+    ${t.owner ? `<div class="chk"><input type="checkbox" id="appr" ${t.approval !== false ? 'checked' : ''}><span>참여할 때 내가 수락해야 함</span></div><div id="rlist"></div>` : ''}
     <b>멤버</b><div id="mlist" class="mut">불러오는 중…</div>
     <div class="actions"><button type="button" class="btn ghost" data-cancel>닫기</button></div>`, () => {});
   const link = () => location.origin + location.pathname + '#join=' + t.code;
   $('#cc').onclick = () => copy(t.code, '코드를 복사했어요');
   $('#cl').onclick = async () => { if (navigator.share) { try { await navigator.share({title: t.name, text: t.name + ' 여행에 초대합니다. 초대코드: ' + t.code, url: link()}); } catch {} return; } copy(link(), '초대 링크를 복사했어요'); };
   $('#rc')?.addEventListener('click', async () => { if (!confirm('기존 코드는 더 이상 쓸 수 없게 됩니다. 재발급할까요?')) return; try { t.code = await rpc('tv_regen_code', {p_trip: t.id}); save(); $('#code').textContent = t.code; toast('새 코드를 발급했어요'); } catch (e) { toast(errMsg(e)); } });
+  $('#appr')?.addEventListener('change', async e => { try { await rpc('tv_set_approval', {p_trip: t.id, p_on: e.target.checked}); t.approval = e.target.checked; save(); toast(e.target.checked ? '수락해야 참여할 수 있어요' : '코드만 있으면 바로 참여해요'); } catch (er) { e.target.checked = !e.target.checked; toast(errMsg(er)); } });
+  const loadReq = async () => {
+    const box = $('#rlist'); if (!box) return;
+    try {
+      const rq = await cloudRequests(t.id); t.pending = rq.length;
+      box.innerHTML = rq.length ? '<b>🔔 참여 요청</b>' + rq.map(r => `<div class="item"><div class="body"><b>${esc(r.name)}</b></div><button type="button" class="btn" data-ok="${esc(r.user_id)}">수락</button> <button type="button" class="btn ghost" data-no="${esc(r.user_id)}">거절</button></div>`).join('') : '';
+      const act = (attr, accept) => box.querySelectorAll(`[${attr}]`).forEach(b => b.onclick = async () => { try { await rpc('tv_resolve_request', {p_trip: t.id, p_user: b.getAttribute(attr), p_accept: accept}); toast(accept ? '수락했어요' : '거절했어요'); loadReq(); load(); } catch (er) { toast(errMsg(er)); } });
+      act('data-ok', true); act('data-no', false);
+    } catch { box.textContent = ''; }
+  };
   const load = async () => {
     try {
       const ms = await cloudMembers(t.id), box = $('#mlist'); if (!box) return;
@@ -208,7 +224,7 @@ async function membersSheet(t) {
       });
     } catch (e) { const box = $('#mlist'); if (box) box.textContent = errMsg(e); }
   };
-  load();
+  load(); loadReq();
 }
 
 function joinSheet(code = '') {
@@ -218,7 +234,12 @@ function joinSheet(code = '') {
     (async () => {
       try {
         const name = d.me.trim(); localStorage.setItem('travel-me', name);
-        const id = await rpc('tv_join_trip', {p_code: d.code, p_name: name});
+        const res = await rpc('tv_join_trip', {p_code: d.code, p_name: name});
+        const r = typeof res === 'string' ? {status: 'joined', trip_id: res} : res, id = r.trip_id;
+        if (r.status === 'pending') {
+          if (!pendingList().some(x => x.id === id)) setPending([...pendingList(), {id, code: d.code.toUpperCase().trim(), name}]);
+          state = {trip: null, tab: 'plan', day: null}; render(); toast('참여 요청을 보냈어요. 방장이 수락하면 참여됩니다'); return;
+        }
         const rows = await cloudGet(id); if (!rows?.length) throw new Error('x');
         let t = db.trips.find(x => x.id === id);
         if (!t) { t = fromRow(rows[0]); db.trips.push(t); }

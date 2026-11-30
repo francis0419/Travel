@@ -5,7 +5,7 @@ const cloudOn = !!(CFG.url && CFG.key);
 let session = null;
 try { session = JSON.parse(localStorage.getItem('travel-session') || 'null'); } catch {}
 const setSession = s => { session = s; localStorage.setItem('travel-session', JSON.stringify(s)); };
-const META = ['cloud', 'rev', 'code', 'owner', 'synced'];
+const META = ['cloud', 'rev', 'code', 'owner', 'synced', 'pending', 'approval'];
 const strip = t => { const d = {...t}; META.forEach(k => delete d[k]); return d; };
 
 async function ensureSession() {
@@ -32,6 +32,7 @@ const cloudMembers = id => api(`/rest/v1/tv_members?trip_id=eq.${id}&select=user
 const cloudCreate = (t, ownerName) => api('/rest/v1/tv_trips', {method: 'POST', headers: {Prefer: 'return=representation'}, body: JSON.stringify({id: t.id, data: {...strip(t), ownerName}})});
 const cloudPush = (t, data) => api(`/rest/v1/tv_trips?id=eq.${t.id}&rev=eq.${t.rev}`, {method: 'PATCH', headers: {Prefer: 'return=representation'}, body: JSON.stringify({data, rev: t.rev + 1, updated_at: new Date().toISOString()})});
 const cloudDelete = id => api(`/rest/v1/tv_trips?id=eq.${id}`, {method: 'DELETE'});
+const cloudRequests = id => api(`/rest/v1/tv_requests?trip_id=eq.${id}&select=user_id,name&order=created_at`);
 const cloudLeave = id => api(`/rest/v1/tv_members?trip_id=eq.${id}&user_id=eq.${myId()}`, {method: 'DELETE'});
 
 // 이름 목록 / id 기준 병합 (충돌 시 로컬 우선, 삭제는 반영되지 않을 수 있음)
@@ -49,18 +50,41 @@ function merge(local, remote) {
 function applyRemote(t, row) {
   Object.keys(strip(t)).forEach(k => delete t[k]);
   const {ownerName, ...d} = row.data; Object.assign(t, d);
-  t.cloud = true; t.rev = row.rev; t.code = row.code; t.owner = row.owner === myId(); t.synced = JSON.stringify(strip(t));
+  t.cloud = true; t.rev = row.rev; t.code = row.code; t.owner = row.owner === myId(); t.approval = row.approval !== false; t.synced = JSON.stringify(strip(t));
 }
 function fromRow(row) { const t = {}; applyRemote(t, row); return t; }
+
+// 내가 보낸 참여 요청(승인 대기) 관리
+const pendingList = () => { try { return JSON.parse(localStorage.getItem('travel-pending') || '[]'); } catch { return []; } };
+const setPending = l => localStorage.setItem('travel-pending', JSON.stringify(l));
+async function syncPending() {
+  let changed = false;
+  for (const p of pendingList()) {
+    const rows = await cloudGet(p.id);
+    if (rows?.length) {                                   // 수락됨
+      if (!db.trips.some(x => x.id === p.id)) {
+        const t = fromRow(rows[0]);
+        if (!names(t.members).includes(p.name)) t.members = [t.members, p.name].filter(Boolean).join(', ');
+        db.trips.push(t); toast('참여가 수락됐어요: ' + t.name);
+      }
+      setPending(pendingList().filter(x => x.id !== p.id)); changed = true; continue;
+    }
+    const rq = await api(`/rest/v1/tv_requests?trip_id=eq.${p.id}&select=trip_id`);
+    if (!rq?.length) { setPending(pendingList().filter(x => x.id !== p.id)); toast('참여 요청이 거절됐어요'); changed = true; }
+  }
+  return changed;
+}
 
 let syncing = false, timer = null;
 function scheduleSync() { if (!cloudOn) return; clearTimeout(timer); timer = setTimeout(syncAll, 1000); }
 // 반환: 화면을 다시 그려야 하면 true
 async function syncAll() {
-  if (!cloudOn || syncing || !db.trips.some(t => t.cloud)) return false;
+  if (!cloudOn || syncing || (!db.trips.some(t => t.cloud) && !pendingList().length)) return false;
   syncing = true; let changed = false;
   try {
+    changed = await syncPending();
     for (const t of db.trips.filter(x => x.cloud)) {
+      if (t.owner) { try { const rq = await cloudRequests(t.id); if (rq.length !== (t.pending || 0)) { t.pending = rq.length; changed = true; } } catch {} }
       const cur = JSON.stringify(strip(t));
       if (cur !== t.synced) {
         const res = await cloudPush(t, {...strip(t), ownerName: undefined});
