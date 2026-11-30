@@ -157,3 +157,14 @@ drop policy if exists requests_delete on public.tv_requests;
 create policy requests_select on public.tv_requests for select to authenticated using (user_id = auth.uid() or public.tv_is_owner(trip_id));
 create policy requests_delete on public.tv_requests for delete to authenticated using (user_id = auth.uid());
 grant select, delete on public.tv_requests to authenticated;
+
+-- 멤버 이름 변경 (방장은 누구든, 멤버는 본인만)
+create or replace function public.tv_rename_member(p_trip uuid, p_user uuid, p_name text) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if not (tv_is_owner(p_trip) or (p_user = auth.uid() and tv_is_member(p_trip))) then raise exception 'not_owner'; end if;
+  if length(trim(p_name)) = 0 then raise exception 'invalid_name'; end if;
+  update tv_members set name = left(trim(p_name), 30) where trip_id = p_trip and user_id = p_user;
+end $$;
+revoke all on function public.tv_rename_member from public, anon;
+grant execute on function public.tv_rename_member to authenticated;

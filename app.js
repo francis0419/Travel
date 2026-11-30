@@ -224,7 +224,21 @@ async function membersSheet(t) {
   const load = async () => {
     try {
       const ms = await cloudMembers(t.id), box = $('#mlist'); if (!box) return;
-      box.innerHTML = ms.map(m => `<div class="item"><div class="body"><b>${esc(m.name)}${m.user_id === myId() ? ' (나)' : ''}</b></div>${t.owner && m.user_id !== myId() ? `<button type="button" class="btn danger" data-kick="${esc(m.user_id)}" data-name="${esc(m.name)}">내보내기</button>` : ''}</div>`).join('') || '멤버가 없어요';
+      box.innerHTML = ms.map(m => `<div class="item"><div class="body"><b>${esc(m.name)}${m.user_id === myId() ? ' (나)' : ''}</b></div>${t.owner || m.user_id === myId() ? `<button type="button" class="btn ghost" data-ren="${esc(m.user_id)}" data-name="${esc(m.name)}">이름 변경</button>` : ''} ${t.owner && m.user_id !== myId() ? `<button type="button" class="btn danger" data-kick="${esc(m.user_id)}" data-name="${esc(m.name)}">내보내기</button>` : ''}</div>`).join('') || '멤버가 없어요';
+      box.querySelectorAll('[data-ren]').forEach(b => b.onclick = () => {
+        const old = b.dataset.name, who = b.dataset.ren;
+        sheet(`<h2>이름 바꾸기</h2><label>새 이름</label><input name="nm" required maxlength="20" value="${esc(old)}">${actions()}`, d => {
+          (async () => {
+            try {
+              const nn = d.nm.trim(); await rpc('tv_rename_member', {p_trip: t.id, p_user: who, p_name: nn});
+              renameInTrip(t, old, nn); if (who === myId()) localStorage.setItem('travel-me', nn);
+              save(); toast('이름을 바꿨어요');
+            } catch (er) { toast(errMsg(er)); }
+            membersSheet(t);
+          })();
+          return true;
+        });
+      });
       box.querySelectorAll('[data-kick]').forEach(b => b.onclick = async () => {
         if (!confirm(b.dataset.name + '님을 내보낼까요? 다시 참여할 수 없게 됩니다.')) return;
         try {
@@ -305,6 +319,14 @@ function editExpense(t, e) {
     save(); render();
   });
   $('#del')?.addEventListener('click', () => { t.expenses = t.expenses.filter(x => x !== e); save(); closeSheet(); render(); });
+}
+
+// 여행 데이터 안의 이름(멤버 목록, 지출의 결제자·부담자)을 함께 바꾼다
+function renameInTrip(t, oldName, newName) {
+  const norm = x => (x || '').replace(/\s+/g, '');
+  const same = x => norm(x) === norm(oldName), swap = x => same(x) ? newName : x;
+  t.members = [...new Set(members(t).map(swap))].join(', ');
+  (t.expenses || []).forEach(e => { e.payer = swap(e.payer); e.split = [...new Set(e.split.map(swap))]; });
 }
 
 function bulkExpenses(t) {
