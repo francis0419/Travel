@@ -78,10 +78,11 @@ function renderTrip(t) {
   if (state.tab === 'plan') {
     const items = t.items.filter(i => i.date === state.day).sort((a, b) => (a.time || '99').localeCompare(b.time || '99'));
     body = `<div class="tabs">${ds.map((d, i) => `<button class="${d === state.day ? 'on' : ''}" data-day="${d}">${i + 1}일차 · ${fmt(d)}</button>`).join('')}</div>
+      <form id="qa" class="row" style="margin-bottom:10px"><input id="qain" placeholder="빠른 입력  예) 09:00 호이아나 출발" autocomplete="off" enterkeyhint="done"><button class="btn" style="flex:none">추가</button></form>
       <div class="card">${items.length ? items.map(i => `<div class="item" data-item="${i.id}"><div class="time">${esc(i.time) || '--:--'}</div>
       <div class="body"><b>${esc(i.title)}</b>${i.place ? `<a href="#" data-map="${esc(i.place)}">🗺️ ${esc(i.place)}</a>` : ''}${i.remind ? '<span class="who">🔔 알림</span>' : ''}
       ${i.note ? `<div class="mut">${esc(i.note)}</div>` : ''}${i.who ? `<span class="who">👤 ${esc(i.who)}</span>` : ''}</div></div>`).join('')
-      : '<div class="empty">이 날의 일정이 없어요</div>'}</div>${items.filter(i => i.place).length ? '<p><button class="btn ghost" id="route">🧭 이 날 동선 지도로 보기</button></p>' : ''}<button class="btn fab" id="add">+</button>`;
+      : '<div class="empty">이 날의 일정이 없어요</div>'}</div><p><button class="btn ghost" id="bulkp">📋 여러 일정 붙여넣기</button>${items.filter(i => i.place).length ? ' <button class="btn ghost" id="route">🧭 이 날 동선 지도로 보기</button>' : ''}</p><button class="btn fab" id="add">+</button>`;
   } else if (state.tab === 'exp') {
     body = expenseView(t);
   } else {
@@ -95,6 +96,14 @@ function renderTrip(t) {
   v.querySelectorAll('[data-item]').forEach(b => b.onclick = () => editItem(t, t.items.find(i => i.id === b.dataset.item)));
   $('#reqs')?.addEventListener('click', () => membersSheet(t));
   $('#bulk')?.addEventListener('click', () => bulkExpenses(t));
+  $('#bulkp')?.addEventListener('click', () => bulkSchedule(t));
+  $('#qa')?.addEventListener('submit', e => {
+    e.preventDefault();
+    const r = parseSchedule($('#qain').value, t, state.day);
+    if (r.error) return toast(r.error);
+    if (!r.items.length) return toast('일정 내용을 입력하세요');
+    t.items.push(...r.items); state.day = r.items[r.items.length - 1].date; save(); render(); $('#qain')?.focus();
+  });
   $('#inv')?.addEventListener('click', () => t.cloud ? membersSheet(t) : shareTrip(t));
   $('#add')?.addEventListener('click', () => state.tab === 'exp' ? editExpense(t) : editItem(t));
   v.querySelectorAll('[data-map]').forEach(a => a.onclick = e => { e.preventDefault(); e.stopPropagation(); showMap(a.dataset.map); });
@@ -327,6 +336,49 @@ function renameInTrip(t, oldName, newName) {
   const same = x => norm(x) === norm(oldName), swap = x => same(x) ? newName : x;
   t.members = [...new Set(members(t).map(swap))].join(', ');
   (t.expenses || []).forEach(e => { e.payer = swap(e.payer); e.split = [...new Set(e.split.map(swap))]; });
+}
+
+// 일정 문장 해석:  [날짜] [시간] 제목 | 장소 | 메모 | 담당
+//   날짜: 12/6, 12.6, 12-6, 12월 6일, 2일차   시간: 09:00, 9시, 9시 30분, 오후 3시
+//   날짜만 있는 줄은 그 아래 줄들의 날짜가 된다.
+function parseSchedule(text, t, defDate) {
+  const ds = days(t), items = [], pad = n => String(n).padStart(2, '0');
+  const years = [...new Set([+t.start.slice(0, 4), +t.end.slice(0, 4)])];
+  const toDate = (m, d) => { for (const y of years) { const x = `${y}-${pad(m)}-${pad(d)}`; if (ds.includes(x)) return x; } return null; };
+  let cur = defDate && ds.includes(defDate) ? defDate : ds[0];
+  for (const raw of text.split('\n')) {
+    const line = raw.trim(); if (!line) continue;
+    const parts = line.split(/\t|\|/).map(x => x.trim());
+    let r = parts[0], m;
+    if ((m = r.match(/^(\d{1,2})\s*일\s*차\s*/))) {
+      const d = ds[+m[1] - 1]; if (!d) return {error: m[1] + '일차는 여행 기간 밖이에요'};
+      cur = d; r = r.slice(m[0].length);
+    } else if ((m = r.match(/^(\d{1,2})\s*[\/.\-월]\s*(\d{1,2})(?:\s*일(?![가-힣]))?\s*/))) {
+      const d = toDate(+m[1], +m[2]); if (d) { cur = d; r = r.slice(m[0].length); }
+    }
+    r = r.replace(/^\(\s*[월화수목금토일]\s*(?:요일)?\s*\)\s*/, '');
+    let time = '';
+    if ((m = r.match(/^(오전|오후)?\s*(\d{1,2})\s*(?::(\d{2})|시(?!간)\s*(?:(\d{1,2})\s*분)?)\s*/))) {
+      let h = +m[2]; const mi = +(m[3] ?? m[4] ?? 0);
+      if (m[1] === '오후' && h < 12) h += 12; if (m[1] === '오전' && h === 12) h = 0;
+      if (h <= 23 && mi <= 59) { time = pad(h) + ':' + pad(mi); r = r.slice(m[0].length); }
+    }
+    if (!r) { if (!time && parts.length === 1) continue; return {error: '제목이 없어요: ' + line.slice(0, 24)}; }
+    items.push({id: uid(), date: cur, time, title: r, place: parts[1] || '', who: parts[3] || '', remind: '', note: parts[2] || ''});
+  }
+  return {items};
+}
+
+function bulkSchedule(t) {
+  sheet(`<h2>📋 여러 일정 붙여넣기</h2>
+    <p class="mut">한 줄에 일정 하나씩 <b>[날짜] [시간] 제목 | 장소 | 메모</b> 순서로 적으세요. 장소와 메모는 생략해도 됩니다.</p>
+    <p class="mut">날짜는 <b>12/6</b>, <b>12월 6일</b>, <b>2일차</b> 모두 됩니다. 날짜를 생략하면 지금 보고 있는 날(${fmt(state.day)})에 들어가고, 날짜만 적은 줄은 그 아래 줄들의 날짜가 됩니다. 시간은 <b>09:00</b>, <b>9시 30분</b>, <b>오후 3시</b> 형식입니다.</p>
+    <textarea name="txt" rows="9" required placeholder="12/6&#10;09:00 호이아나 출발 | 호이아나 리조트 | 그랩&#10;10:00 카지노&#10;2일차 오후 1시 점심 | Hội An Wonder Restaurant"></textarea>${actions().replace('저장', '추가')}`, d => {
+    const r = parseSchedule(d.txt, t, state.day);
+    if (r.error) { toast(r.error); return false; }
+    if (!r.items.length) { toast('추가할 일정이 없어요'); return false; }
+    t.items.push(...r.items); state.day = r.items[0].date; save(); render(); toast(r.items.length + '건을 추가했어요');
+  });
 }
 
 function bulkExpenses(t) {
