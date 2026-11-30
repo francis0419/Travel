@@ -192,7 +192,7 @@ async function membersSheet(t) {
   const link = () => location.origin + location.pathname + '#join=' + t.code;
   $('#cc').onclick = () => copy(t.code, '코드를 복사했어요');
   $('#cl').onclick = async () => { if (navigator.share) { try { await navigator.share({title: t.name, text: t.name + ' 여행에 초대합니다. 초대코드: ' + t.code, url: link()}); } catch {} return; } copy(link(), '초대 링크를 복사했어요'); };
-  $('#rc')?.addEventListener('click', async () => { if (!confirm('기존 코드는 더 이상 쓸 수 없게 됩니다. 재발급할까요?')) return; try { t.code = await rpc('regen_code', {p_trip: t.id}); save(); $('#code').textContent = t.code; toast('새 코드를 발급했어요'); } catch (e) { toast(errMsg(e)); } });
+  $('#rc')?.addEventListener('click', async () => { if (!confirm('기존 코드는 더 이상 쓸 수 없게 됩니다. 재발급할까요?')) return; try { t.code = await rpc('tv_regen_code', {p_trip: t.id}); save(); $('#code').textContent = t.code; toast('새 코드를 발급했어요'); } catch (e) { toast(errMsg(e)); } });
   const load = async () => {
     try {
       const ms = await cloudMembers(t.id), box = $('#mlist'); if (!box) return;
@@ -200,7 +200,7 @@ async function membersSheet(t) {
       box.querySelectorAll('[data-kick]').forEach(b => b.onclick = async () => {
         if (!confirm(b.dataset.name + '님을 내보낼까요? 다시 참여할 수 없게 됩니다.')) return;
         try {
-          await rpc('kick_member', {p_trip: t.id, p_user: b.dataset.kick});
+          await rpc('tv_kick_member', {p_trip: t.id, p_user: b.dataset.kick});
           t.members = (t.members || '').split(',').map(x => x.trim()).filter(x => x && x !== b.dataset.name).join(', ');
           save(); toast('내보냈어요'); load();
         } catch (e) { toast(errMsg(e)); }
@@ -217,7 +217,7 @@ function joinSheet(code = '') {
     (async () => {
       try {
         const name = d.me.trim(); localStorage.setItem('travel-me', name);
-        const id = await rpc('join_trip', {p_code: d.code, p_name: name});
+        const id = await rpc('tv_join_trip', {p_code: d.code, p_name: name});
         const rows = await cloudGet(id); if (!rows?.length) throw new Error('x');
         let t = db.trips.find(x => x.id === id);
         if (!t) { t = fromRow(rows[0]); db.trips.push(t); }

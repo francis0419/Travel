@@ -27,12 +27,12 @@ async function api(path, opts = {}) {
 }
 const myId = () => session?.user?.id;
 const rpc = (fn, args) => api('/rest/v1/rpc/' + fn, {method: 'POST', body: JSON.stringify(args)});
-const cloudGet = id => api(`/rest/v1/trips?id=eq.${id}&select=*`);
-const cloudMembers = id => api(`/rest/v1/trip_members?trip_id=eq.${id}&select=user_id,name&order=joined_at`);
-const cloudCreate = (t, ownerName) => api('/rest/v1/trips', {method: 'POST', headers: {Prefer: 'return=representation'}, body: JSON.stringify({id: t.id, data: {...strip(t), ownerName}})});
-const cloudPush = (t, data) => api(`/rest/v1/trips?id=eq.${t.id}&rev=eq.${t.rev}`, {method: 'PATCH', headers: {Prefer: 'return=representation'}, body: JSON.stringify({data, rev: t.rev + 1, updated_at: new Date().toISOString()})});
-const cloudDelete = id => api(`/rest/v1/trips?id=eq.${id}`, {method: 'DELETE'});
-const cloudLeave = id => api(`/rest/v1/trip_members?trip_id=eq.${id}&user_id=eq.${myId()}`, {method: 'DELETE'});
+const cloudGet = id => api(`/rest/v1/tv_trips?id=eq.${id}&select=*`);
+const cloudMembers = id => api(`/rest/v1/tv_members?trip_id=eq.${id}&select=user_id,name&order=joined_at`);
+const cloudCreate = (t, ownerName) => api('/rest/v1/tv_trips', {method: 'POST', headers: {Prefer: 'return=representation'}, body: JSON.stringify({id: t.id, data: {...strip(t), ownerName}})});
+const cloudPush = (t, data) => api(`/rest/v1/tv_trips?id=eq.${t.id}&rev=eq.${t.rev}`, {method: 'PATCH', headers: {Prefer: 'return=representation'}, body: JSON.stringify({data, rev: t.rev + 1, updated_at: new Date().toISOString()})});
+const cloudDelete = id => api(`/rest/v1/tv_trips?id=eq.${id}`, {method: 'DELETE'});
+const cloudLeave = id => api(`/rest/v1/tv_members?trip_id=eq.${id}&user_id=eq.${myId()}`, {method: 'DELETE'});
 
 // 이름 목록 / id 기준 병합 (충돌 시 로컬 우선, 삭제는 반영되지 않을 수 있음)
 const names = s => (s || '').split(',').map(x => x.trim()).filter(Boolean);
