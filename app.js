@@ -1,5 +1,6 @@
 'use strict';
 const KEY = 'travel-planner-v1';
+const VERSION = 'r7 · 2026-11-30';
 let db = JSON.parse(localStorage.getItem(KEY) || '{"trips":[]}');
 const save = () => { localStorage.setItem(KEY, JSON.stringify(db)); if (typeof scheduleSync === 'function') scheduleSync(); };
 const myName = () => localStorage.getItem('travel-me') || '';
@@ -43,6 +44,7 @@ function renderList() {
     + '<button class="btn fab" id="add" aria-label="새 여행">+</button>';
   v.querySelectorAll('.trip').forEach(el => el.onclick = () => { state = {trip: el.dataset.id, tab: 'plan', day: null}; render(); });
   $('#add').onclick = () => editTrip();
+  v.insertAdjacentHTML('beforeend', `<p class="mut" style="text-align:center">같이가자 ${VERSION}</p>`);
   $('#join')?.addEventListener('click', () => joinSheet());
   v.querySelectorAll('[data-cancelreq]').forEach(b => b.onclick = async () => { try { await api(`/rest/v1/tv_requests?trip_id=eq.${b.dataset.cancelreq}&user_id=eq.${myId()}`, {method: 'DELETE'}); } catch {} setPending(pendingList().filter(x => x.id !== b.dataset.cancelreq)); render(); });
 }
@@ -164,7 +166,13 @@ function settingsSheet() {
   sheet(`<h2>⚙️ 설정</h2>
     <label>내 이름 (여행 멤버에게 보이는 이름)</label><input name="me" required maxlength="20" value="${esc(myName())}" placeholder="예: 민수">
     <p class="mut">${cloudOn ? '✅ 서버 연결 설정됨 (초대코드 사용 가능)' : '⚠️ 서버가 설정되지 않아 초대코드를 쓸 수 없어요. config.js에 Supabase 주소와 키를 입력해야 합니다.'}</p>
+    <p class="mut">앱 버전 ${VERSION}</p>
+    <p><button type="button" class="btn ghost" id="hard">🔄 최신 버전으로 새로고침</button></p>
     ${actions()}`, d => { localStorage.setItem('travel-me', d.me.trim()); toast('저장했어요'); });
+  $('#hard')?.addEventListener('click', async () => {
+    try { for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister(); for (const k of await caches.keys()) await caches.delete(k); } catch {}
+    location.reload();
+  });
 }
 // 이름이 없으면 먼저 받고 이어서 실행
 function needName(next) {
