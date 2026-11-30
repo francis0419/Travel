@@ -29,3 +29,4 @@ input,textarea,select{width:100%;padding:10px;border:1px solid var(--line);borde
 .row{display:flex;gap:8px}.row>*{flex:1}.actions{display:flex;gap:8px;margin-top:16px;justify-content:flex-end}
 #toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:#111;color:#fff;padding:10px 16px;border-radius:20px;z-index:20;font-size:14px}
 .empty{text-align:center;color:var(--mut);padding:40px 0}
+.code{font-size:34px;font-weight:700;letter-spacing:8px;color:var(--pri);margin:6px 0 10px;user-select:all}

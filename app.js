@@ -1,7 +1,8 @@
 'use strict';
 const KEY = 'travel-planner-v1';
 let db = JSON.parse(localStorage.getItem(KEY) || '{"trips":[]}');
-const save = () => localStorage.setItem(KEY, JSON.stringify(db));
+const save = () => { localStorage.setItem(KEY, JSON.stringify(db)); if (typeof scheduleSync === 'function') scheduleSync(); };
+const myName = () => localStorage.getItem('travel-me') || '';
 const $ = s => document.querySelector(s);
 const uid = () => Math.random().toString(36).slice(2, 10);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -31,13 +32,14 @@ function render() {
 function renderList() {
   const v = $('#view');
   const trips = [...db.trips].sort((a, b) => a.start.localeCompare(b.start));
-  v.innerHTML = (trips.length ? trips.map(t => `<div class="card trip" data-id="${t.id}"><h3>${esc(t.name)}</h3>
+  v.innerHTML = '<p><button class="btn ghost" id="join">🔑 초대코드로 참여</button></p>' + (trips.length ? trips.map(t => `<div class="card trip" data-id="${t.id}"><h3>${esc(t.name)}${t.cloud ? ' <span class="who">👥 공유중</span>' : ''}</h3>
     <div class="mut">📍 ${esc(t.dest || '목적지 미정')} · ${fmt(t.start)} ~ ${fmt(t.end)}</div>
     <div class="mut">👥 ${esc(t.members || '혼자')}</div></div>`).join('')
     : '<div class="empty">아직 여행이 없어요.<br>+ 버튼으로 첫 여행을 만들어보세요!</div>')
     + '<button class="btn fab" id="add" aria-label="새 여행">+</button>';
   v.querySelectorAll('.trip').forEach(el => el.onclick = () => { state = {trip: el.dataset.id, tab: 'plan', day: null}; render(); });
   $('#add').onclick = () => editTrip();
+  $('#join').onclick = () => joinSheet();
 }
 
 function editTrip(t) {
@@ -53,7 +55,12 @@ function editTrip(t) {
     if (t) Object.assign(t, d); else { const n = {id: uid(), items: [], todos: [], ...d}; db.trips.push(n); state = {trip: n.id, tab: 'plan', day: null}; }
     save(); render();
   });
-  $('#del')?.addEventListener('click', () => { if (confirm('이 여행을 삭제할까요?')) { db.trips = db.trips.filter(x => x !== t); state.trip = null; save(); closeSheet(); render(); } });
+  $('#del')?.addEventListener('click', async () => {
+    const msg = !t.cloud ? '이 여행을 삭제할까요?' : t.owner ? '이 여행을 삭제하면 모든 멤버에게서도 사라집니다. 삭제할까요?' : '이 여행에서 나갈까요?';
+    if (!confirm(msg)) return;
+    try { if (t.cloud) await (t.owner ? cloudDelete(t.id) : cloudLeave(t.id)); } catch { toast('서버 연결에 실패했어요. 잠시 후 다시 시도하세요'); return; }
+    db.trips = db.trips.filter(x => x !== t); state.trip = null; save(); closeSheet(); render();
+  });
 }
 
 function renderTrip(t) {
@@ -113,40 +120,119 @@ function editItem(t, i) {
   $('#del')?.addEventListener('click', () => { t.items = t.items.filter(x => x !== i); save(); closeSheet(); render(); });
 }
 
-// 공유: 여행 데이터를 링크(#share=...)로 인코딩
-const enc = o => btoa(unescape(encodeURIComponent(JSON.stringify(o))));
-const dec = s => JSON.parse(decodeURIComponent(escape(atob(s))));
+// ---------- 메뉴 / 설정 / 초대 / 내보내기 ----------
+const errMsg = e => ({invalid_code: '초대코드가 올바르지 않아요', banned: '이 여행에는 참여할 수 없어요', not_owner: '방장만 할 수 있어요'}[e.code] || '서버 연결에 실패했어요. 잠시 후 다시 시도하세요');
+const copy = async (text, ok) => { try { await navigator.clipboard.writeText(text); toast(ok); } catch { prompt('복사해서 사용하세요', text); } };
+
 function menu() {
   const t = db.trips.find(x => x.id === state.trip);
   sheet(`<h2>메뉴</h2>
-    ${t ? '<p><button type="button" class="btn" id="share">🔗 이 여행 공유 링크 복사</button></p><p><button type="button" class="btn ghost" id="edit">✏️ 여행 정보 수정</button></p>' : ''}
+    ${t ? `<p><button type="button" class="btn" id="invite">👥 ${t.cloud ? '멤버·초대코드' : '멤버 초대하기'}</button></p><p><button type="button" class="btn ghost" id="edit">✏️ 여행 정보 수정</button></p>
+    <p><button type="button" class="btn ghost" id="csv">📄 일정·정산 CSV 내보내기</button></p>` : '<p><button type="button" class="btn" id="join2">🔑 초대코드로 참여</button></p>'}
     <p><button type="button" class="btn ghost" id="exp">⬇️ 전체 백업(JSON)</button></p>
     <p><button type="button" class="btn ghost" id="imp">⬆️ 백업 불러오기</button></p>
+    <p><button type="button" class="btn ghost" id="set">⚙️ 설정</button></p>
     <div class="actions"><button type="button" class="btn ghost" data-cancel>닫기</button></div>`, () => {});
-  $('#share')?.addEventListener('click', async () => {
-    const url = location.origin + location.pathname + '#share=' + enc(t);
-    try { if (navigator.share) await navigator.share({title: t.name, url}); else { await navigator.clipboard.writeText(url); toast('링크를 복사했어요'); } } catch {}
-    closeSheet();
-  });
+  $('#invite')?.addEventListener('click', () => t.cloud ? membersSheet(t) : shareTrip(t));
+  $('#join2')?.addEventListener('click', () => joinSheet());
   $('#edit')?.addEventListener('click', () => { closeSheet(); editTrip(t); });
-  $('#exp').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(db)], {type: 'application/json'})); a.download = 'travel-backup.json'; a.click(); closeSheet(); };
+  $('#csv')?.addEventListener('click', () => { exportCsv(t); closeSheet(); });
+  $('#set').onclick = settingsSheet;
+  $('#exp').onclick = () => { download('travel-backup.json', JSON.stringify(db), 'application/json'); closeSheet(); };
   $('#imp').onclick = () => { const f = document.createElement('input'); f.type = 'file'; f.accept = '.json'; f.onchange = async () => { try { const n = JSON.parse(await f.files[0].text()); if (!Array.isArray(n.trips)) throw 0; n.trips.forEach(x => { if (!db.trips.some(y => y.id === x.id)) db.trips.push(x); }); save(); closeSheet(); render(); toast('불러왔어요'); } catch { toast('올바른 백업 파일이 아니에요'); } }; f.click(); };
 }
-
-function importShared() {
-  const m = location.hash.match(/^#share=(.+)$/); if (!m) return;
-  history.replaceState(null, '', location.pathname);
-  try {
-    const t = dec(m[1]); if (!t.id || !t.start || !t.end) throw 0;
-    sheet(`<h2>공유된 여행</h2><p><b>${esc(t.name)}</b><br><span class="mut">${esc(t.dest)} · ${t.start} ~ ${t.end}</span></p>
-      <p class="mut">내 기기에 사본으로 저장합니다. (이후 수정은 서로 자동 반영되지 않아요)</p>
-      <div class="actions"><button type="button" class="btn ghost" data-cancel>취소</button><button class="btn">내 여행에 추가</button></div>`, () => {
-      t.id = uid(); t.items = (t.items || []).map(i => ({...i, id: uid()})); t.todos = (t.todos || []).map(i => ({...i, id: uid()}));
-      db.trips.push(t); state = {trip: t.id, tab: 'plan', day: null}; save(); render();
-    });
-  } catch { toast('공유 링크가 올바르지 않아요'); }
+function download(name, text, type) { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], {type})); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000); }
+function exportCsv(t) {
+  const q = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+  const rows = [['[일정]'], ['날짜', '시간', '할 일', '장소', '담당', '메모']];
+  [...t.items].sort((a, b) => (a.date + (a.time || '')).localeCompare(b.date + (b.time || ''))).forEach(i => rows.push([i.date, i.time, i.title, i.place, i.who, i.note]));
+  rows.push([], ['[지출]'], ['항목', '금액', '결제', '부담자']);
+  (t.expenses || []).forEach(e => rows.push([e.title, e.amount, e.payer, e.split.join(' / ')]));
+  const {out} = settle(t);
+  rows.push([], ['[정산]'], ['보내는 사람', '받는 사람', '금액']); out.forEach(o => rows.push([o.from, o.to, o.amt]));
+  download(t.name + '.csv', '﻿' + rows.map(r => r.map(q).join(',')).join('\r\n'), 'text/csv');
 }
 
+function settingsSheet() {
+  sheet(`<h2>⚙️ 설정</h2>
+    <label>내 이름 (여행 멤버에게 보이는 이름)</label><input name="me" required maxlength="20" value="${esc(myName())}" placeholder="예: 민수">
+    <p class="mut">${cloudOn ? '✅ 서버 연결 설정됨 (초대코드 사용 가능)' : '⚠️ 서버가 설정되지 않아 초대코드를 쓸 수 없어요. config.js에 Supabase 주소와 키를 입력해야 합니다.'}</p>
+    ${actions()}`, d => { localStorage.setItem('travel-me', d.me.trim()); toast('저장했어요'); });
+}
+// 이름이 없으면 먼저 받고 이어서 실행
+function needName(next) {
+  if (myName()) return next(myName());
+  sheet(`<h2>내 이름</h2><p class="mut">여행 멤버에게 이 이름으로 보입니다.</p><label>이름</label><input name="me" required maxlength="20" placeholder="예: 민수">${actions()}`, d => { localStorage.setItem('travel-me', d.me.trim()); setTimeout(() => next(d.me.trim()), 0); });
+}
+
+function shareTrip(t) {
+  if (!cloudOn) return settingsSheet();
+  needName(name => sheet(`<h2>멤버 초대하기</h2><p>이 여행을 서버에 올리고 <b>초대코드</b>를 만듭니다. 코드를 아는 사람은 일정·정산을 함께 보고 편집할 수 있어요.</p>
+    <p class="mut">방장은 나(${esc(name)})이고, 언제든 멤버를 내보낼 수 있어요.</p>${actions().replace('저장', '코드 만들기')}`, () => {
+    (async () => {
+      try {
+        const oldId = t.id; if (!/^[0-9a-f-]{36}$/.test(t.id)) t.id = crypto.randomUUID();
+        if (!(t.members || '').split(',').map(x => x.trim()).includes(name)) t.members = [t.members, name].filter(Boolean).join(', ');
+        const rows = await cloudCreate(t, name);
+        if (state.trip === oldId) state.trip = t.id;
+        applyRemote(t, rows[0]); save(); render(); membersSheet(t);
+      } catch (e) { toast(errMsg(e)); }
+    })();
+    return true;
+  }));
+}
+
+async function membersSheet(t) {
+  sheet(`<h2>👥 멤버·초대코드</h2>
+    <div class="card" style="text-align:center"><div class="mut">초대코드</div><div class="code" id="code">${esc(t.code)}</div>
+    <button type="button" class="btn ghost" id="cc">코드 복사</button> <button type="button" class="btn ghost" id="cl">초대 링크 복사</button>
+    ${t.owner ? '<div style="margin-top:8px"><button type="button" class="btn ghost" id="rc">🔄 코드 재발급</button></div>' : ''}</div>
+    <b>멤버</b><div id="mlist" class="mut">불러오는 중…</div>
+    <div class="actions"><button type="button" class="btn ghost" data-cancel>닫기</button></div>`, () => {});
+  const link = () => location.origin + location.pathname + '#join=' + t.code;
+  $('#cc').onclick = () => copy(t.code, '코드를 복사했어요');
+  $('#cl').onclick = async () => { if (navigator.share) { try { await navigator.share({title: t.name, text: t.name + ' 여행에 초대합니다. 초대코드: ' + t.code, url: link()}); } catch {} return; } copy(link(), '초대 링크를 복사했어요'); };
+  $('#rc')?.addEventListener('click', async () => { if (!confirm('기존 코드는 더 이상 쓸 수 없게 됩니다. 재발급할까요?')) return; try { t.code = await rpc('regen_code', {p_trip: t.id}); save(); $('#code').textContent = t.code; toast('새 코드를 발급했어요'); } catch (e) { toast(errMsg(e)); } });
+  const load = async () => {
+    try {
+      const ms = await cloudMembers(t.id), box = $('#mlist'); if (!box) return;
+      box.innerHTML = ms.map(m => `<div class="item"><div class="body"><b>${esc(m.name)}${m.user_id === myId() ? ' (나)' : ''}</b></div>${t.owner && m.user_id !== myId() ? `<button type="button" class="btn danger" data-kick="${esc(m.user_id)}" data-name="${esc(m.name)}">내보내기</button>` : ''}</div>`).join('') || '멤버가 없어요';
+      box.querySelectorAll('[data-kick]').forEach(b => b.onclick = async () => {
+        if (!confirm(b.dataset.name + '님을 내보낼까요? 다시 참여할 수 없게 됩니다.')) return;
+        try {
+          await rpc('kick_member', {p_trip: t.id, p_user: b.dataset.kick});
+          t.members = (t.members || '').split(',').map(x => x.trim()).filter(x => x && x !== b.dataset.name).join(', ');
+          save(); toast('내보냈어요'); load();
+        } catch (e) { toast(errMsg(e)); }
+      });
+    } catch (e) { const box = $('#mlist'); if (box) box.textContent = errMsg(e); }
+  };
+  load();
+}
+
+function joinSheet(code = '') {
+  if (!cloudOn) return settingsSheet();
+  sheet(`<h2>🔑 초대코드로 참여</h2><label>초대코드</label><input name="code" required maxlength="6" autocapitalize="characters" style="text-transform:uppercase;letter-spacing:4px;font-size:22px;text-align:center" value="${esc(code)}">
+    <label>내 이름</label><input name="me" required maxlength="20" value="${esc(myName())}" placeholder="예: 민수">${actions().replace('저장', '참여')}`, d => {
+    (async () => {
+      try {
+        const name = d.me.trim(); localStorage.setItem('travel-me', name);
+        const id = await rpc('join_trip', {p_code: d.code, p_name: name});
+        const rows = await cloudGet(id); if (!rows?.length) throw new Error('x');
+        let t = db.trips.find(x => x.id === id);
+        if (!t) { t = fromRow(rows[0]); db.trips.push(t); }
+        if (!(t.members || '').split(',').map(x => x.trim()).includes(name)) t.members = [t.members, name].filter(Boolean).join(', ');
+        state = {trip: id, tab: 'plan', day: null}; save(); render(); toast('참여했어요!');
+      } catch (e) { toast(errMsg(e)); }
+    })();
+    return true;
+  });
+}
+
+function handleJoinLink() {
+  const m = location.hash.match(/^#join=([A-Za-z0-9]{4,8})$/); if (!m) return;
+  history.replaceState(null, '', location.pathname); joinSheet(m[1].toUpperCase());
+}
 
 const members = t => (t.members || '').split(',').map(x => x.trim()).filter(Boolean);
 const won = n => Math.round(n).toLocaleString('ko-KR') + '원';
@@ -223,5 +309,8 @@ setInterval(checkReminders, 30000); setTimeout(checkReminders, 1500);
 
 $('#back').onclick = () => { state.trip = null; render(); };
 $('#menu').onclick = menu;
-render(); importShared();
+render(); handleJoinLink();
+const doSync = async () => { if (await syncAll() && $('#sheet').hidden && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '')) render(); };
+setInterval(doSync, 12000); setTimeout(doSync, 800);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) doSync(); });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
