@@ -2,7 +2,7 @@
 const KEY = 'travel-planner-v1';
 const VERSION = 'r7 · 2026-11-30';
 let db = JSON.parse(localStorage.getItem(KEY) || '{"trips":[]}');
-const save = () => { localStorage.setItem(KEY, JSON.stringify(db)); if (typeof scheduleSync === 'function') scheduleSync(); };
+const save = () => { localStorage.setItem(KEY, JSON.stringify(db)); if (typeof scheduleSync === 'function') scheduleSync(); if (typeof syncNativeReminders === 'function') syncNativeReminders(); };
 const myName = () => localStorage.getItem('travel-me') || '';
 const $ = s => document.querySelector(s);
 const uid = () => Math.random().toString(36).slice(2, 10);
@@ -218,7 +218,7 @@ async function membersSheet(t) {
     <div class="actions"><button type="button" class="btn ghost" data-cancel>닫기</button></div>`, () => {});
   const link = () => location.origin + location.pathname + '#join=' + t.code;
   $('#cc').onclick = () => copy(t.code, '코드를 복사했어요');
-  $('#cl').onclick = async () => { if (navigator.share) { try { await navigator.share({title: t.name, text: t.name + ' 여행에 초대합니다. 초대코드: ' + t.code, url: link()}); } catch {} return; } copy(link(), '초대 링크를 복사했어요'); };
+  $('#cl').onclick = async () => { const nsh = isNative && window.Capacitor.Plugins?.Share; if (nsh) { try { await nsh.share({title: t.name, text: t.name + ' 여행에 초대합니다. 초대코드: ' + t.code, url: link(), dialogTitle: '초대하기'}); } catch {} return; } if (navigator.share) { try { await navigator.share({title: t.name, text: t.name + ' 여행에 초대합니다. 초대코드: ' + t.code, url: link()}); } catch {} return; } copy(link(), '초대 링크를 복사했어요'); };
   $('#rc')?.addEventListener('click', async () => { if (!confirm('기존 코드는 더 이상 쓸 수 없게 됩니다. 재발급할까요?')) return; try { t.code = await rpc('tv_regen_code', {p_trip: t.id}); save(); $('#code').textContent = t.code; toast('새 코드를 발급했어요'); } catch (e) { toast(errMsg(e)); } });
   $('#appr')?.addEventListener('change', async e => { try { await rpc('tv_set_approval', {p_trip: t.id, p_on: e.target.checked}); t.approval = e.target.checked; save(); toast(e.target.checked ? '수락해야 참여할 수 있어요' : '코드만 있으면 바로 참여해요'); } catch (er) { e.target.checked = !e.target.checked; toast(errMsg(er)); } });
   const loadReq = async () => {
@@ -410,8 +410,31 @@ function showMap(place) {
     <div class="actions"><a class="btn ghost" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${q}" style="text-decoration:none">지도 앱에서 열기</a><button type="button" class="btn ghost" data-cancel>닫기</button></div>`, () => {});
 }
 
+// ---------- 네이티브 앱(Capacitor)에서는 앱을 닫아도 오는 로컬 알림을 예약한다 ----------
+const isNative = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+const LN = () => isNative ? window.Capacitor.Plugins?.LocalNotifications : null;
+const nid = str => { let h = 7; for (const c of String(str)) h = (h * 31 + c.charCodeAt(0)) | 0; return Math.abs(h) % 2000000000 + 1; };
+async function syncNativeReminders() {
+  const ln = LN(); if (!ln) return;
+  try {
+    let perm = await ln.checkPermissions();
+    if (perm.display !== 'granted') { const hasAny = db.trips.some(t => (t.items || []).some(i => i.remind !== '' && i.remind != null)); if (!hasAny) return; perm = await ln.requestPermissions(); if (perm.display !== 'granted') return; }
+    const pend = await ln.getPending();
+    if (pend.notifications.length) await ln.cancel({notifications: pend.notifications.map(n => ({id: n.id}))});
+    const now = Date.now(), list = [];
+    for (const t of db.trips) for (const i of t.items || []) {
+      if (i.remind === '' || i.remind == null || !i.time) continue;
+      const at = new Date(i.date + 'T' + i.time).getTime() - Number(i.remind) * 60000;
+      if (at > now) list.push({at, n: {id: nid(i.id), title: t.name, body: (Number(i.remind) ? i.remind + '분 전' : '지금') + ' · ' + i.title + (i.place ? ' (' + i.place + ')' : ''), schedule: {at: new Date(at), allowWhileIdle: true}}});
+    }
+    list.sort((a, b) => a.at - b.at);              // iOS는 예약 64개까지: 가까운 것부터
+    if (list.length) await ln.schedule({notifications: list.slice(0, 60).map(x => x.n)});
+  } catch (e) { /* 알림 실패는 앱 동작에 영향 없음 */ }
+}
+
 // 일정 알림: 앱이 열려 있는 동안 30초마다 확인 (서버 푸시 아님)
 async function askNotify() {
+  if (isNative) { const ln = LN(); if (!ln) return false; const p = await ln.requestPermissions(); if (p.display !== 'granted') toast('알림이 꺼져 있어요. 설정에서 알림을 허용해주세요'); else syncNativeReminders(); return p.display === 'granted'; }
   if (!('Notification' in window)) { toast('이 브라우저는 알림을 지원하지 않아요'); return false; }
   if (Notification.permission === 'default') await Notification.requestPermission();
   if (Notification.permission !== 'granted') toast('알림이 차단되어 있어요. 브라우저 설정에서 허용해주세요');
@@ -419,6 +442,7 @@ async function askNotify() {
 }
 const fired = new Set(JSON.parse(localStorage.getItem('travel-fired') || '[]'));
 async function checkReminders() {
+  if (isNative) return;
   const now = Date.now();
   for (const t of db.trips) for (const i of t.items || []) {
     if (i.remind === '' || i.remind == null || !i.time || fired.has(i.id)) continue;
@@ -439,7 +463,7 @@ setInterval(checkReminders, 30000); setTimeout(checkReminders, 1500);
 $('#back').onclick = () => { state.trip = null; render(); };
 $('#menu').onclick = menu;
 render(); handleJoinLink();
-const doSync = async () => { if (await syncAll() && $('#sheet').hidden && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '')) render(); };
-setInterval(doSync, 12000); setTimeout(doSync, 800);
+const doSync = async () => { const ch = await syncAll(); if (ch) syncNativeReminders(); if (ch && $('#sheet').hidden && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '')) render(); };
+setInterval(doSync, 12000); setTimeout(doSync, 800); setTimeout(() => syncNativeReminders(), 1500);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) doSync(); });
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+if ('serviceWorker' in navigator && !isNative) navigator.serviceWorker.register('sw.js').catch(() => {});
