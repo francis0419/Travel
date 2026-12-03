@@ -168,3 +168,42 @@ begin
 end $$;
 revoke all on function public.tv_rename_member from public, anon;
 grant execute on function public.tv_rename_member to authenticated;
+
+-- 신고 (읽기 정책 없음: 개발자가 Supabase 대시보드 Table Editor 에서만 확인)
+create table if not exists public.tv_reports (
+  id bigint generated always as identity primary key,
+  trip_id uuid references public.tv_trips(id) on delete set null,
+  reporter uuid not null default auth.uid(),
+  reported_user uuid,
+  reported_name text,
+  reason text not null,
+  detail text,
+  created_at timestamptz not null default now()
+);
+alter table public.tv_reports enable row level security;
+
+create or replace function public.tv_report(p_trip uuid, p_user uuid, p_name text, p_reason text, p_detail text) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if not tv_is_member(p_trip) then raise exception 'not_member'; end if;
+  if (select count(*) from tv_reports where reporter = auth.uid() and created_at > now() - interval '1 hour') >= 10 then
+    raise exception 'too_many';
+  end if;
+  insert into tv_reports(trip_id, reporter, reported_user, reported_name, reason, detail)
+    values (p_trip, auth.uid(), p_user, left(coalesce(p_name, ''), 30), left(coalesce(p_reason, ''), 30), left(coalesce(p_detail, ''), 500));
+end $$;
+
+-- 내 데이터 전체 삭제 (내가 방장인 여행, 내 참여 정보, 익명 계정까지)
+create or replace function public.tv_delete_my_data() returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if auth.uid() is null then raise exception 'not_signed_in'; end if;
+  delete from tv_trips where owner = auth.uid();
+  delete from tv_members where user_id = auth.uid();
+  delete from tv_requests where user_id = auth.uid();
+  delete from tv_bans where user_id = auth.uid();
+  delete from auth.users where id = auth.uid();
+end $$;
+
+revoke all on function public.tv_report, public.tv_delete_my_data from public, anon;
+grant execute on function public.tv_report, public.tv_delete_my_data to authenticated;

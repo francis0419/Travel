@@ -140,14 +140,15 @@ function editItem(t, i) {
 }
 
 // ---------- 메뉴 / 설정 / 초대 / 내보내기 ----------
-const errMsg = e => ({invalid_code: '초대코드가 올바르지 않아요', banned: '이 여행에는 참여할 수 없어요', not_owner: '방장만 할 수 있어요'}[e.code] || '서버 연결에 실패했어요. 잠시 후 다시 시도하세요');
+const errMsg = e => ({invalid_code: '초대코드가 올바르지 않아요', banned: '이 여행에는 참여할 수 없어요', not_owner: '방장만 할 수 있어요', not_member: '여행 멤버만 할 수 있어요', too_many: '신고가 너무 많아요. 잠시 후 다시 시도하세요'}[e.code] || '서버 연결에 실패했어요. 잠시 후 다시 시도하세요');
 const copy = async (text, ok) => { try { await navigator.clipboard.writeText(text); toast(ok); } catch { prompt('복사해서 사용하세요', text); } };
 
 function menu() {
   const t = db.trips.find(x => x.id === state.trip);
   sheet(`<h2>메뉴</h2>
     ${t ? `<p><button type="button" class="btn" id="invite">👥 ${t.cloud ? '멤버·초대코드' : '멤버 초대하기'}</button></p><p><button type="button" class="btn ghost" id="edit">✏️ 여행 정보 수정</button></p>
-    <p><button type="button" class="btn ghost" id="csv">📄 일정·정산 CSV 내보내기</button></p>` : '<p><button type="button" class="btn" id="join2">🔑 초대코드로 참여</button></p>'}
+    <p><button type="button" class="btn ghost" id="csv">📄 일정·정산 CSV 내보내기</button></p>
+    ${t.cloud ? '<p><button type="button" class="btn ghost" id="rep">🚩 이 여행 신고하기</button></p>' : ''}` : '<p><button type="button" class="btn" id="join2">🔑 초대코드로 참여</button></p>'}
     <p><button type="button" class="btn ghost" id="exp">⬇️ 전체 백업(JSON)</button></p>
     <p><button type="button" class="btn ghost" id="imp">⬆️ 백업 불러오기</button></p>
     <p><button type="button" class="btn ghost" id="set">⚙️ 설정</button></p>
@@ -157,6 +158,7 @@ function menu() {
   $('#join2')?.addEventListener('click', () => joinSheet());
   $('#edit')?.addEventListener('click', () => { closeSheet(); editTrip(t); });
   $('#csv')?.addEventListener('click', () => { exportCsv(t); closeSheet(); });
+  $('#rep')?.addEventListener('click', () => reportSheet(t, null, ''));
   $('#set').onclick = settingsSheet;
   $('#exp').onclick = () => { download('travel-backup.json', JSON.stringify(db), 'application/json'); closeSheet(); };
   $('#imp').onclick = () => { const f = document.createElement('input'); f.type = 'file'; f.accept = '.json'; f.onchange = async () => { try { const n = JSON.parse(await f.files[0].text()); if (!Array.isArray(n.trips)) throw 0; n.trips.forEach(x => { if (!db.trips.some(y => y.id === x.id)) db.trips.push(x); }); save(); closeSheet(); render(); toast('불러왔어요'); } catch { toast('올바른 백업 파일이 아니에요'); } }; f.click(); };
@@ -178,8 +180,11 @@ function settingsSheet() {
     <label>내 이름 (여행 멤버에게 보이는 이름)</label><input name="me" required maxlength="20" value="${esc(myName())}" placeholder="예: 민수">
     <p class="mut">${cloudOn ? '✅ 서버 연결 설정됨 (초대코드 사용 가능)' : '⚠️ 서버가 설정되지 않아 초대코드를 쓸 수 없어요. config.js에 Supabase 주소와 키를 입력해야 합니다.'}</p>
     <p class="mut">앱 버전 ${VERSION}</p>
+    <p class="mut"><a href="privacy.html" target="_blank" rel="noopener">개인정보 처리방침</a> · <a href="terms.html" target="_blank" rel="noopener">이용약관</a></p>
     <p><button type="button" class="btn ghost" id="hard">🔄 최신 버전으로 새로고침</button></p>
+    <p><button type="button" class="btn danger" id="wipe">🗑 내 데이터 모두 삭제</button></p>
     ${actions()}`, d => { localStorage.setItem('travel-me', d.me.trim()); toast('저장했어요'); });
+  $('#wipe')?.addEventListener('click', deleteAllSheet);
   $('#hard')?.addEventListener('click', async () => {
     try { for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister(); for (const k of await caches.keys()) await caches.delete(k); } catch {}
     location.reload();
@@ -233,7 +238,8 @@ async function membersSheet(t) {
   const load = async () => {
     try {
       const ms = await cloudMembers(t.id), box = $('#mlist'); if (!box) return;
-      box.innerHTML = ms.map(m => `<div class="item"><div class="body"><b>${esc(m.name)}${m.user_id === myId() ? ' (나)' : ''}</b></div>${t.owner || m.user_id === myId() ? `<button type="button" class="btn ghost" data-ren="${esc(m.user_id)}" data-name="${esc(m.name)}">이름 변경</button>` : ''} ${t.owner && m.user_id !== myId() ? `<button type="button" class="btn danger" data-kick="${esc(m.user_id)}" data-name="${esc(m.name)}">내보내기</button>` : ''}</div>`).join('') || '멤버가 없어요';
+      box.innerHTML = ms.map(m => `<div class="item"><div class="body"><b>${esc(m.name)}${m.user_id === myId() ? ' (나)' : ''}</b></div>${t.owner || m.user_id === myId() ? `<button type="button" class="btn ghost" data-ren="${esc(m.user_id)}" data-name="${esc(m.name)}">이름 변경</button>` : ''} ${m.user_id !== myId() ? `<button type="button" class="btn ghost" data-rep="${esc(m.user_id)}" data-name="${esc(m.name)}">신고</button>` : ''} ${t.owner && m.user_id !== myId() ? `<button type="button" class="btn danger" data-kick="${esc(m.user_id)}" data-name="${esc(m.name)}">내보내기</button>` : ''}</div>`).join('') || '멤버가 없어요';
+      box.querySelectorAll('[data-rep]').forEach(b => b.onclick = () => reportSheet(t, b.dataset.rep, b.dataset.name));
       box.querySelectorAll('[data-ren]').forEach(b => b.onclick = () => {
         const old = b.dataset.name, who = b.dataset.ren;
         sheet(`<h2>이름 바꾸기</h2><label>새 이름</label><input name="nm" required maxlength="20" value="${esc(old)}">${actions()}`, d => {
@@ -378,6 +384,35 @@ function bulkSchedule(t) {
     if (r.error) { toast(r.error); return false; }
     if (!r.items.length) { toast('추가할 일정이 없어요'); return false; }
     t.items.push(...r.items); state.day = r.items[0].date; save(); render(); toast(r.items.length + '건을 추가했어요');
+  });
+}
+
+function reportSheet(t, userId, name) {
+  sheet(`<h2>🚩 신고하기</h2><p class="mut">${userId ? esc(name) + '님을' : '이 여행을'} 신고합니다. 확인 후 조치하며, 신고한 사람은 상대에게 알려지지 않습니다.</p>
+    <label>사유</label><select name="reason"><option>욕설·괴롭힘</option><option>음란·부적절한 내용</option><option>개인정보 노출</option><option>스팸·광고</option><option>기타</option></select>
+    <label>자세한 내용 (선택)</label><textarea name="detail" rows="3" maxlength="500"></textarea>${actions().replace('저장', '신고')}`, d => {
+    (async () => {
+      try { await rpc('tv_report', {p_trip: t.id, p_user: userId, p_name: name, p_reason: d.reason, p_detail: d.detail || ''}); toast('신고했어요. 확인 후 조치할게요'); }
+      catch (e) { toast(errMsg(e)); }
+    })();
+    return true;
+  });
+}
+
+function deleteAllSheet() {
+  sheet(`<h2>🗑 내 데이터 모두 삭제</h2><p>아래 내용이 <b>영구 삭제</b>되며 되돌릴 수 없어요.</p>
+    <ul><li>이 기기의 모든 여행과 설정</li><li>내가 방장인 공유 여행 (다른 멤버에게서도 사라져요)</li><li>서버에 저장된 내 참여 정보</li></ul>
+    <p class="mut">계속하려면 아래에 <b>삭제</b>라고 입력하세요.</p><input name="c" autocomplete="off">${actions().replace('저장', '영구 삭제')}`, d => {
+    if (d.c.trim() !== '삭제') { toast('"삭제"를 입력하세요'); return false; }
+    (async () => {
+      try { if (cloudOn && session) await rpc('tv_delete_my_data', {}); }
+      catch (e) { toast('서버 삭제에 실패했어요. 인터넷을 확인하고 다시 시도하세요'); return; }
+      db.trips = []; session = null;
+      ['travel-planner-v1', 'travel-session', 'travel-me', 'travel-pending', 'travel-fired'].forEach(k => localStorage.removeItem(k));
+      try { const ln = LN(); if (ln) { const p = await ln.getPending(); if (p.notifications.length) await ln.cancel({notifications: p.notifications.map(n => ({id: n.id}))}); } } catch {}
+      location.reload();
+    })();
+    return true;
   });
 }
 
