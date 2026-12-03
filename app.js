@@ -4,6 +4,10 @@ const VERSION = 'r7 · 2026-11-30';
 let db = JSON.parse(localStorage.getItem(KEY) || '{"trips":[]}');
 const save = () => { localStorage.setItem(KEY, JSON.stringify(db)); if (typeof scheduleSync === 'function') scheduleSync(); if (typeof syncNativeReminders === 'function') syncNativeReminders(); };
 const myName = () => localStorage.getItem('travel-me') || '';
+const blockedIds = () => { try { return JSON.parse(localStorage.getItem('travel-blocked') || '[]'); } catch { return []; } };
+const setBlocked = l => localStorage.setItem('travel-blocked', JSON.stringify(l));
+const isBlocked = id => !!id && blockedIds().includes(id);
+const author = () => (typeof myId === 'function' && myId()) || '';
 const $ = s => document.querySelector(s);
 const uid = () => Math.random().toString(36).slice(2, 10);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -76,7 +80,7 @@ function renderTrip(t) {
   const tab = (k, l) => `<button class="${state.tab === k ? 'on' : ''}" data-tab="${k}">${l}</button>`;
   let body = '';
   if (state.tab === 'plan') {
-    const items = t.items.filter(i => i.date === state.day).sort((a, b) => (a.time || '99').localeCompare(b.time || '99'));
+    const items = t.items.filter(i => i.date === state.day && !isBlocked(i.by)).sort((a, b) => (a.time || '99').localeCompare(b.time || '99'));
     body = `<div class="tabs">${ds.map((d, i) => `<button class="${d === state.day ? 'on' : ''}" data-day="${d}">${i + 1}일차 · ${fmt(d)}</button>`).join('')}</div>
       <form id="qa" class="row" style="margin-bottom:10px"><input id="qain" placeholder="빠른 입력  예) 09:00 호이아나 출발" autocomplete="off" enterkeyhint="done"><button class="btn" style="flex:none">추가</button></form>
       <div class="card">${items.length ? items.map(i => `<div class="item" data-item="${i.id}"><div class="time">${esc(i.time) || '--:--'}</div>
@@ -87,7 +91,7 @@ function renderTrip(t) {
     body = expenseView(t);
   } else {
     body = `<div class="card"><form id="tf" class="row"><input name="t" placeholder="준비물 추가 (예: 여권)" required><button class="btn" style="flex:none">추가</button></form>
-      ${t.todos.map(x => `<div class="chk ${x.done ? 'done' : ''}"><input type="checkbox" data-todo="${x.id}" ${x.done ? 'checked' : ''}><span>${esc(x.text)}</span><button class="x" data-rm="${x.id}">×</button></div>`).join('')}</div>`;
+      ${t.todos.filter(x => !isBlocked(x.by)).map(x => `<div class="chk ${x.done ? 'done' : ''}"><input type="checkbox" data-todo="${x.id}" ${x.done ? 'checked' : ''}><span>${esc(x.text)}</span><button class="x" data-rm="${x.id}">×</button></div>`).join('')}</div>`;
   }
   v.innerHTML = `${t.owner && t.pending ? `<div class="card"><b>🔔 참여 요청 ${t.pending}건</b><p><button class="btn" id="reqs">확인하고 수락하기</button></p></div>` : ''}<div class="card"><div class="mut">📍 ${esc(t.dest || '목적지 미정')} · ${fmt(t.start)} ~ ${fmt(t.end)}<br>👥 ${esc(t.members || '혼자')}</div><p style="margin:10px 0 0"><button class="btn ghost" id="inv">👥 ${t.cloud ? '멤버·초대코드' : '친구 초대하기'}</button></p></div>
     <div class="tabs">${tab('plan', '📅 일정')}${tab('exp', '💸 정산')}${tab('todo', '🎒 준비물')}</div>${body}`;
@@ -116,7 +120,7 @@ function renderTrip(t) {
   });
   v.querySelectorAll('[data-exp]').forEach(b => b.onclick = () => editExpense(t, t.expenses.find(x => x.id === b.dataset.exp)));
   $('#perm')?.addEventListener('click', async () => { await askNotify(); render(); });
-  $('#tf')?.addEventListener('submit', e => { e.preventDefault(); t.todos.push({id: uid(), text: new FormData(e.target).get('t'), done: false}); save(); render(); });
+  $('#tf')?.addEventListener('submit', e => { e.preventDefault(); t.todos.push({id: uid(), by: author(), text: new FormData(e.target).get('t'), done: false}); save(); render(); });
   v.querySelectorAll('[data-todo]').forEach(c => c.onchange = () => { buzz(); const x = t.todos.find(y => y.id === c.dataset.todo); x.done = c.checked; save(); render(); });
   v.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { t.todos = t.todos.filter(y => y.id !== b.dataset.rm); save(); render(); });
 }
@@ -132,7 +136,7 @@ function editItem(t, i) {
     <label>메모</label><textarea name="note" rows="2">${esc(i?.note)}</textarea>
     ${actions(i ? '<button type="button" class="btn danger" id="del">삭제</button>' : '')}`, d => {
     if (d.remind !== '' && !d.time) { toast('알림을 쓰려면 시간을 입력하세요'); return false; }
-    if (i) Object.assign(i, d); else t.items.push({id: uid(), ...d});
+    if (i) Object.assign(i, d); else t.items.push({id: uid(), by: author(), ...d});
     if (d.remind !== '') askNotify();
     state.day = d.date; save(); render();
   });
@@ -180,7 +184,8 @@ function settingsSheet() {
     <label>내 이름 (여행 멤버에게 보이는 이름)</label><input name="me" required maxlength="20" value="${esc(myName())}" placeholder="예: 민수">
     <p class="mut">${cloudOn ? '✅ 서버 연결 설정됨 (초대코드 사용 가능)' : '⚠️ 서버가 설정되지 않아 초대코드를 쓸 수 없어요. config.js에 Supabase 주소와 키를 입력해야 합니다.'}</p>
     <p class="mut">앱 버전 ${VERSION}</p>
-    <p class="mut"><a href="privacy.html">개인정보 처리방침</a> · <a href="terms.html">이용약관</a></p>
+    <p class="mut"><a href="privacy.html">개인정보 처리방침</a> · <a href="terms.html">이용약관</a> · <a href="delete-account.html">계정 삭제 안내</a></p>
+    <p class="mut">문의·신고: <a href="mailto:francis@cpventures.net">francis@cpventures.net</a></p>
     <p><button type="button" class="btn ghost" id="hard">🔄 최신 버전으로 새로고침</button></p>
     <p><button type="button" class="btn danger" id="wipe">🗑 내 데이터 모두 삭제</button></p>
     ${actions()}`, d => { localStorage.setItem('travel-me', d.me.trim()); toast('저장했어요'); });
@@ -238,8 +243,10 @@ async function membersSheet(t) {
   const load = async () => {
     try {
       const ms = await cloudMembers(t.id), box = $('#mlist'); if (!box) return;
-      box.innerHTML = ms.map(m => `<div class="item"><div class="body"><b>${esc(m.name)}${m.user_id === myId() ? ' (나)' : ''}</b></div>${t.owner || m.user_id === myId() ? `<button type="button" class="btn ghost" data-ren="${esc(m.user_id)}" data-name="${esc(m.name)}">이름 변경</button>` : ''} ${m.user_id !== myId() ? `<button type="button" class="btn ghost" data-rep="${esc(m.user_id)}" data-name="${esc(m.name)}">신고</button>` : ''} ${t.owner && m.user_id !== myId() ? `<button type="button" class="btn danger" data-kick="${esc(m.user_id)}" data-name="${esc(m.name)}">내보내기</button>` : ''}</div>`).join('') || '멤버가 없어요';
+      box.innerHTML = ms.map(m => `<div class="item"><div class="body"><b>${esc(m.name)}${m.user_id === myId() ? ' (나)' : ''}</b></div>${t.owner || m.user_id === myId() ? `<button type="button" class="btn ghost" data-ren="${esc(m.user_id)}" data-name="${esc(m.name)}">이름 변경</button>` : ''} ${m.user_id !== myId() ? `<button type="button" class="btn ghost" data-rep="${esc(m.user_id)}" data-name="${esc(m.name)}">신고</button> ${isBlocked(m.user_id) ? `<button type="button" class="btn ghost" data-unblock="${esc(m.user_id)}">차단 해제</button>` : `<button type="button" class="btn ghost" data-block="${esc(m.user_id)}" data-name="${esc(m.name)}">차단</button>`}` : ''} ${t.owner && m.user_id !== myId() ? `<button type="button" class="btn danger" data-kick="${esc(m.user_id)}" data-name="${esc(m.name)}">내보내기</button>` : ''}</div>`).join('') || '멤버가 없어요';
       box.querySelectorAll('[data-rep]').forEach(b => b.onclick = () => reportSheet(t, b.dataset.rep, b.dataset.name));
+      box.querySelectorAll('[data-block]').forEach(b => b.onclick = () => { if (!confirm(b.dataset.name + '님을 차단할까요?\n이 사람이 쓴 일정·준비물·지출 제목이 내 화면에서 숨겨져요. 언제든 해제할 수 있어요.')) return; setBlocked([...new Set([...blockedIds(), b.dataset.block])]); toast('차단했어요'); render(); load(); });
+      box.querySelectorAll('[data-unblock]').forEach(b => b.onclick = () => { setBlocked(blockedIds().filter(x => x !== b.dataset.unblock)); toast('차단을 해제했어요'); render(); load(); });
       box.querySelectorAll('[data-ren]').forEach(b => b.onclick = () => {
         const old = b.dataset.name, who = b.dataset.ren;
         sheet(`<h2>이름 바꾸기</h2><label>새 이름</label><input name="nm" required maxlength="20" value="${esc(old)}">${actions()}`, d => {
@@ -315,7 +322,7 @@ function expenseView(t) {
   return `<div class="card"><b>총 지출 ${won(total)}</b><div class="mut">1인 평균 ${won(total / ms.length)}</div></div>
     <div class="card"><b>정산 결과</b>${out.length ? out.map(o => `<div class="item"><div class="body"><b>${esc(o.from)} → ${esc(o.to)}</b></div><div class="time">${won(o.amt)}</div></div>`).join('') : '<div class="mut">정산할 금액이 없어요</div>'}
     <div class="mut" style="margin-top:8px">${Object.entries(bal).map(([m, v]) => `${esc(m)} ${v >= 0 ? '+' : ''}${Math.round(v).toLocaleString('ko-KR')}`).join(' · ')}</div></div>
-    <div class="card"><b>지출 내역</b> <button type="button" class="btn ghost" id="bulk" style="float:right;padding:4px 10px;font-size:13px">📋 여러 건 붙여넣기</button>${ex.length ? ex.map(e => `<div class="item" data-exp="${e.id}"><div class="body"><b>${esc(e.title)}</b><div class="mut">${esc(e.payer)} 결제 · ${e.split.map(esc).join(', ')} 부담</div></div><div class="time">${won(e.amount)}</div></div>`).join('') : '<div class="empty">+ 버튼으로 지출을 추가하세요</div>'}</div>
+    <div class="card"><b>지출 내역</b> <button type="button" class="btn ghost" id="bulk" style="float:right;padding:4px 10px;font-size:13px">📋 여러 건 붙여넣기</button>${ex.length ? ex.map(e => `<div class="item" data-exp="${e.id}"><div class="body"><b>${isBlocked(e.by) ? '(차단한 사용자의 지출)' : esc(e.title)}</b><div class="mut">${esc(e.payer)} 결제 · ${e.split.map(esc).join(', ')} 부담</div></div><div class="time">${won(e.amount)}</div></div>`).join('') : '<div class="empty">+ 버튼으로 지출을 추가하세요</div>'}</div>
     <button class="btn fab" id="add">+</button>`;
 }
 function editExpense(t, e) {
@@ -330,7 +337,7 @@ function editExpense(t, e) {
     if (!split.length) { toast('나눌 사람을 선택하세요'); return false; }
     const n = {title: d.title, amount: Number(d.amount), payer: d.payer, split};
     t.expenses = t.expenses || [];
-    if (e) Object.assign(e, n); else t.expenses.push({id: uid(), ...n});
+    if (e) Object.assign(e, n); else t.expenses.push({id: uid(), by: author(), ...n});
     save(); render();
   });
   $('#del')?.addEventListener('click', () => { t.expenses = t.expenses.filter(x => x !== e); save(); closeSheet(); render(); });
@@ -370,7 +377,7 @@ function parseSchedule(text, t, defDate) {
       if (h <= 23 && mi <= 59) { time = pad(h) + ':' + pad(mi); r = r.slice(m[0].length); }
     }
     if (!r) { if (!time && parts.length === 1) continue; return {error: '제목이 없어요: ' + line.slice(0, 24)}; }
-    items.push({id: uid(), date: cur, time, title: r, place: parts[1] || '', who: parts[3] || '', remind: '', note: parts[2] || ''});
+    items.push({id: uid(), by: author(), date: cur, time, title: r, place: parts[1] || '', who: parts[3] || '', remind: '', note: parts[2] || ''});
   }
   return {items};
 }
@@ -432,7 +439,7 @@ function bulkExpenses(t) {
     }
     const all = [...ms, ...added];
     t.expenses = t.expenses || [];
-    rows.forEach(r => t.expenses.push({id: uid(), title: r.title, amount: r.amount, payer: r.payer, split: r.split || all}));
+    rows.forEach(r => t.expenses.push({id: uid(), by: author(), title: r.title, amount: r.amount, payer: r.payer, split: r.split || all}));
     if (added.length) t.members = all.join(', ');
     save(); render(); toast(rows.length + '건을 추가했어요' + (added.length ? ' · 멤버 추가: ' + added.join(', ') : ''));
   });
