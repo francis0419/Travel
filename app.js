@@ -16,7 +16,7 @@ let state = {trip: null, tab: 'plan', day: null};
 function sheet(html, onsubmit) {
   const s = $('#sheet'); s.innerHTML = `<form class="panel">${html}</form>`; s.hidden = false;
   const f = s.firstChild;
-  f.onsubmit = e => { e.preventDefault(); const r = onsubmit(Object.fromEntries(new FormData(f))); if (r !== false) closeSheet(); };
+  f.onsubmit = e => { e.preventDefault(); const r = onsubmit(Object.fromEntries(new FormData(f))); if (r !== false) { buzz('ok'); closeSheet(); } };
   f.querySelector('[data-cancel]')?.addEventListener('click', closeSheet);
   s.onclick = e => { if (e.target === s) closeSheet(); };
   return f;
@@ -91,8 +91,8 @@ function renderTrip(t) {
   }
   v.innerHTML = `${t.owner && t.pending ? `<div class="card"><b>🔔 참여 요청 ${t.pending}건</b><p><button class="btn" id="reqs">확인하고 수락하기</button></p></div>` : ''}<div class="card"><div class="mut">📍 ${esc(t.dest || '목적지 미정')} · ${fmt(t.start)} ~ ${fmt(t.end)}<br>👥 ${esc(t.members || '혼자')}</div><p style="margin:10px 0 0"><button class="btn ghost" id="inv">👥 ${t.cloud ? '멤버·초대코드' : '친구 초대하기'}</button></p></div>
     <div class="tabs">${tab('plan', '📅 일정')}${tab('exp', '💸 정산')}${tab('todo', '🎒 준비물')}</div>${body}`;
-  v.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { state.tab = b.dataset.tab; render(); });
-  v.querySelectorAll('[data-day]').forEach(b => b.onclick = () => { state.day = b.dataset.day; render(); });
+  v.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { buzz(); state.tab = b.dataset.tab; render(); });
+  v.querySelectorAll('[data-day]').forEach(b => b.onclick = () => { buzz(); state.day = b.dataset.day; render(); });
   v.querySelectorAll('[data-item]').forEach(b => b.onclick = () => editItem(t, t.items.find(i => i.id === b.dataset.item)));
   $('#reqs')?.addEventListener('click', () => membersSheet(t));
   $('#bulk')?.addEventListener('click', () => bulkExpenses(t));
@@ -117,7 +117,7 @@ function renderTrip(t) {
   v.querySelectorAll('[data-exp]').forEach(b => b.onclick = () => editExpense(t, t.expenses.find(x => x.id === b.dataset.exp)));
   $('#perm')?.addEventListener('click', async () => { await askNotify(); render(); });
   $('#tf')?.addEventListener('submit', e => { e.preventDefault(); t.todos.push({id: uid(), text: new FormData(e.target).get('t'), done: false}); save(); render(); });
-  v.querySelectorAll('[data-todo]').forEach(c => c.onchange = () => { const x = t.todos.find(y => y.id === c.dataset.todo); x.done = c.checked; save(); render(); });
+  v.querySelectorAll('[data-todo]').forEach(c => c.onchange = () => { buzz(); const x = t.todos.find(y => y.id === c.dataset.todo); x.done = c.checked; save(); render(); });
   v.querySelectorAll('[data-rm]').forEach(b => b.onclick = () => { t.todos = t.todos.filter(y => y.id !== b.dataset.rm); save(); render(); });
 }
 
@@ -152,7 +152,7 @@ function menu() {
     <p><button type="button" class="btn ghost" id="exp">⬇️ 전체 백업(JSON)</button></p>
     <p><button type="button" class="btn ghost" id="imp">⬆️ 백업 불러오기</button></p>
     <p><button type="button" class="btn ghost" id="set">⚙️ 설정</button></p>
-    <p><a class="btn ghost" href="guide.html" target="_blank" rel="noopener" style="text-decoration:none">📖 사용 설명서</a></p>
+    <p><a class="btn ghost" href="guide.html" style="text-decoration:none">📖 사용 설명서</a></p>
     <div class="actions"><button type="button" class="btn ghost" data-cancel>닫기</button></div>`, () => {});
   $('#invite')?.addEventListener('click', () => t.cloud ? membersSheet(t) : shareTrip(t));
   $('#join2')?.addEventListener('click', () => joinSheet());
@@ -180,7 +180,7 @@ function settingsSheet() {
     <label>내 이름 (여행 멤버에게 보이는 이름)</label><input name="me" required maxlength="20" value="${esc(myName())}" placeholder="예: 민수">
     <p class="mut">${cloudOn ? '✅ 서버 연결 설정됨 (초대코드 사용 가능)' : '⚠️ 서버가 설정되지 않아 초대코드를 쓸 수 없어요. config.js에 Supabase 주소와 키를 입력해야 합니다.'}</p>
     <p class="mut">앱 버전 ${VERSION}</p>
-    <p class="mut"><a href="privacy.html" target="_blank" rel="noopener">개인정보 처리방침</a> · <a href="terms.html" target="_blank" rel="noopener">이용약관</a></p>
+    <p class="mut"><a href="privacy.html">개인정보 처리방침</a> · <a href="terms.html">이용약관</a></p>
     <p><button type="button" class="btn ghost" id="hard">🔄 최신 버전으로 새로고침</button></p>
     <p><button type="button" class="btn danger" id="wipe">🗑 내 데이터 모두 삭제</button></p>
     ${actions()}`, d => { localStorage.setItem('travel-me', d.me.trim()); toast('저장했어요'); });
@@ -448,6 +448,7 @@ function showMap(place) {
 // ---------- 네이티브 앱(Capacitor)에서는 앱을 닫아도 오는 로컬 알림을 예약한다 ----------
 const isNative = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
 const LN = () => isNative ? window.Capacitor.Plugins?.LocalNotifications : null;
+const buzz = kind => { const h = isNative && window.Capacitor.Plugins?.Haptics; if (!h) return; try { kind === 'ok' ? h.notification({type: 'SUCCESS'}) : h.impact({style: 'LIGHT'}); } catch {} };
 const nid = str => { let h = 7; for (const c of String(str)) h = (h * 31 + c.charCodeAt(0)) | 0; return Math.abs(h) % 2000000000 + 1; };
 async function syncNativeReminders() {
   const ln = LN(); if (!ln) return;
