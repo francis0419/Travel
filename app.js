@@ -1,6 +1,6 @@
 'use strict';
 const KEY = 'travel-planner-v1';
-const VERSION = 'r7 · 2026-11-30';
+const VERSION = 'r8 · 2026-12-04';
 let db = JSON.parse(localStorage.getItem(KEY) || '{"trips":[]}');
 const save = () => { localStorage.setItem(KEY, JSON.stringify(db)); if (typeof scheduleSync === 'function') scheduleSync(); if (typeof syncNativeReminders === 'function') syncNativeReminders(); };
 const myName = () => localStorage.getItem('travel-me') || '';
@@ -185,7 +185,7 @@ function settingsSheet() {
     <p class="mut">${cloudOn ? '✅ 서버 연결 설정됨 (초대코드 사용 가능)' : '⚠️ 서버가 설정되지 않아 초대코드를 쓸 수 없어요. config.js에 Supabase 주소와 키를 입력해야 합니다.'}</p>
     <p class="mut">앱 버전 ${VERSION}</p>
     <p class="mut"><a href="privacy.html">개인정보 처리방침</a> · <a href="terms.html">이용약관</a> · <a href="delete-account.html">계정 삭제 안내</a></p>
-    <p class="mut">문의·신고: <a href="mailto:francis@cpventures.net">francis@cpventures.net</a></p>
+    <p class="mut">문의·신고: <a href="mailto:support@cpventures.net">support@cpventures.net</a></p>
     <p><button type="button" class="btn ghost" id="hard">🔄 최신 버전으로 새로고침</button></p>
     <p><button type="button" class="btn danger" id="wipe">🗑 내 데이터 모두 삭제</button></p>
     ${actions()}`, d => { localStorage.setItem('travel-me', d.me.trim()); toast('저장했어요'); });
