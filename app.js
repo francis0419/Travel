@@ -1,6 +1,6 @@
 'use strict';
 const KEY = 'travel-planner-v1';
-const VERSION = 'r8 · 2026-12-04';
+const VERSION = 'r9 · 2026-12-04';
 let db = JSON.parse(localStorage.getItem(KEY) || '{"trips":[]}');
 const save = () => { localStorage.setItem(KEY, JSON.stringify(db)); if (typeof scheduleSync === 'function') scheduleSync(); if (typeof syncNativeReminders === 'function') syncNativeReminders(); };
 const myName = () => localStorage.getItem('travel-me') || '';
@@ -82,7 +82,7 @@ function renderTrip(t) {
   if (state.tab === 'plan') {
     const items = t.items.filter(i => i.date === state.day && !isBlocked(i.by)).sort((a, b) => (a.time || '99').localeCompare(b.time || '99'));
     body = `<div class="tabs">${ds.map((d, i) => `<button class="${d === state.day ? 'on' : ''}" data-day="${d}">${i + 1}일차 · ${fmt(d)}</button>`).join('')}</div>
-      <form id="qa" class="row" style="margin-bottom:10px"><input id="qain" placeholder="빠른 입력  예) 09:00 호이아나 출발" autocomplete="off" enterkeyhint="done"><button class="btn" style="flex:none">추가</button></form>
+      <form id="qa" class="row" style="margin-bottom:10px"><input id="qain" placeholder="빠른 입력  예) 09:00 공항 도착" autocomplete="off" enterkeyhint="done"><button class="btn" style="flex:none">추가</button></form>
       <div class="card">${items.length ? items.map(i => `<div class="item" data-item="${i.id}"><div class="time">${esc(i.time) || '--:--'}</div>
       <div class="body"><b>${esc(i.title)}</b>${i.place ? `<a href="#" data-map="${esc(i.place)}">🗺️ ${esc(i.place)}</a>` : ''}${i.remind ? '<span class="who">🔔 알림</span>' : ''}
       ${i.note ? `<div class="mut">${esc(i.note)}</div>` : ''}${i.who ? `<span class="who">👤 ${esc(i.who)}</span>` : ''}</div></div>`).join('')
@@ -386,7 +386,7 @@ function bulkSchedule(t) {
   sheet(`<h2>📋 여러 일정 붙여넣기</h2>
     <p class="mut">한 줄에 일정 하나씩 <b>[날짜] [시간] 제목 | 장소 | 메모</b> 순서로 적으세요. 장소와 메모는 생략해도 됩니다.</p>
     <p class="mut">날짜는 <b>12/6</b>, <b>12월 6일</b>, <b>2일차</b> 모두 됩니다. 날짜를 생략하면 지금 보고 있는 날(${fmt(state.day)})에 들어가고, 날짜만 적은 줄은 그 아래 줄들의 날짜가 됩니다. 시간은 <b>09:00</b>, <b>9시 30분</b>, <b>오후 3시</b> 형식입니다.</p>
-    <textarea name="txt" rows="9" required placeholder="12/6&#10;09:00 호이아나 출발 | 호이아나 리조트 | 그랩&#10;10:00 카지노&#10;2일차 오후 1시 점심 | Hội An Wonder Restaurant"></textarea>${actions().replace('저장', '추가')}`, d => {
+    <textarea name="txt" rows="9" required placeholder="12/6&#10;09:00 공항 도착 | 제주공항&#10;10:30 렌터카 픽업 | 공항 렌터카 | 예약번호 확인&#10;2일차 오후 1시 점심 | 흑돼지 식당"></textarea>${actions().replace('저장', '추가')}`, d => {
     const r = parseSchedule(d.txt, t, state.day);
     if (r.error) { toast(r.error); return false; }
     if (!r.items.length) { toast('추가할 일정이 없어요'); return false; }
@@ -426,7 +426,7 @@ function deleteAllSheet() {
 function bulkExpenses(t) {
   sheet(`<h2>📋 지출 여러 건 붙여넣기</h2>
     <p class="mut">한 줄에 한 건씩 <b>항목 | 금액 | 결제한 사람 | 나눌 사람</b> 순서로 적으세요. 나눌 사람을 생략하면 전원이 나눕니다. 여러 명은 / 로 구분합니다. 엑셀에서 복사한 표(탭 구분)도 됩니다. 목록에 없는 이름은 멤버로 자동 추가돼요.</p>
-    <textarea name="txt" rows="8" required placeholder="호텔 | 1040136 | 민수"></textarea>${actions().replace('저장', '추가')}`, d => {
+    <textarea name="txt" rows="8" required placeholder="점심 식사 | 45000 | 민수"></textarea>${actions().replace('저장', '추가')}`, d => {
     const norm = x => x.replace(/\s+/g, '');
     const ms = members(t), added = [];
     const resolve = n => { const f = [...ms, ...added].find(m => norm(m) === norm(n)); if (f) return f; added.push(n.trim()); return n.trim(); };
