@@ -1,0 +1,22 @@
+# Supabase 무료 플랜은 약 1주일 쓰지 않으면 프로젝트가 일시 정지된다.
+# 하루 한 번 서버에 요청을 보내 정지를 막고, 서버가 응답하지 않으면 실패로 표시해 알려준다.
+name: supabase-keepalive
+on:
+  schedule:
+    - cron: '17 3 * * *'   # 매일 03:17 UTC (한국 12:17)
+  workflow_dispatch:
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Ping Supabase
+        run: |
+          URL=https://ceqerptccdvafwdxhxxy.supabase.co
+          KEY=sb_publishable_E_-HCNHcQlkRqpEspwQw1w_nxPyTJ1K
+          # 인증 서버
+          code=$(curl -s -m 30 -o /dev/null -w '%{http_code}' -H "apikey: $KEY" "$URL/auth/v1/health")
+          echo "auth health: $code"; [ "$code" = 200 ] || exit 1
+          # 데이터베이스까지 닿는 요청 (권한 오류 401 도 DB 가 응답한 것이라 정상으로 본다)
+          code=$(curl -s -m 30 -o /dev/null -w '%{http_code}' -H "apikey: $KEY" "$URL/rest/v1/tv_trips?select=id&limit=1")
+          echo "rest: $code"; [ "$code" = 200 ] || [ "$code" = 401 ] || exit 1
